@@ -1,0 +1,13 @@
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+node_modules/
+.DS_Store
+*.log
+.idea/
+.vscode/
+*.swp
+.playwright/
+playwright-report/
+test-results/

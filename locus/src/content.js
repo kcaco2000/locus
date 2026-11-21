@@ -1,0 +1,2060 @@
+/**
+ * Isolated-world content script.
+ * Relays captured requests, maps them to DOM regions, and renders the
+ * annotation overlay plus a floating request panel.
+ */
+(function () {
+  "use strict";
+
+  const CHANNEL = "__LOCUS_CAPTURE_V1__";
+  const MAX_RECORDS = 500;
+  const MATCH_WINDOW_MS = 3000;
+  const TIMING_WINDOW_MS = 1500;
+  const MAX_SCAN_NODES = 8000;
+  const MAX_VALUES = 80;
+  const HOST_TAG = "locus-root";
+  const isTop = window === window.top;
+
+  const PALETTE = [
+    "#e85d04", "#0a9396", "#9b2226", "#5a189a", "#0077b6",
+    "#ca6702", "#2d6a4f", "#c9184a", "#3a0ca3", "#168aad",
+    "#bb3e03", "#40916c", "#6a040f", "#7209b7", "#014f86",
+    "#dc2f02", "#1d3557", "#b08968", "#fb8500", "#52796f"
+  ];
+
+  const STOP_WORDS = new Set([
+    "true", "false", "null", "undefined", "success", "error", "ok", "yes", "no",
+    "none", "n/a", "na", "data", "item", "items", "id", "name", "status", "type",
+    "value", "key", "msg", "message", "code", "result", "results", "list", "count",
+    "total", "page", "limit", "offset", "token", "uid", "uuid", "user", "users",
+    "info", "content", "text", "title", "desc", "description", "url", "href", "src",
+    "get", "post", "put", "patch", "delete", "head", "options", "http", "https",
+    "www", "com", "active", "inactive", "enabled", "disabled", "pending", "complete",
+    "completed", "failed", "default", "normal", "empty", "unknown", "on", "off",
+    "是", "否", "无", "有", "成功", "失败", "错误", "正常", "完成", "进行中"
+  ]);
+
+  const BLOCK_TAGS = new Set([
+    "LI", "TR", "ARTICLE", "SECTION", "FIGURE", "TD", "DD", "BLOCKQUOTE",
+    "FIELDSET", "ASIDE", "HEADER", "FOOTER", "MAIN", "FORM", "TABLE", "UL",
+    "OL", "NAV", "DL", "TBODY"
+  ]);
+
+  const SKIP_TAGS = new Set([
+    "SCRIPT", "STYLE", "NOSCRIPT", "TEMPLATE", "HEAD", "META", "LINK",
+    "LOCUS-ROOT"
+  ]);
+
+  const ATTRS = ["src", "href", "title", "value", "alt", "placeholder", "aria-label"];
+
+  const state = {
+    records: [],
+    mappings: new Map(),
+    annotateOn: false,
+    panelOpen: false,
+    inspectOn: false,
+    pickedEl: null,
+    selectedId: null,
+    view: "list",
+    filters: { q: "", method: "", status: "" },
+    host: null,
+    uiBound: false,
+    matchTimers: new Map(),
+    matchUntil: new Map()
+  };
+
+  function colorFor(id) {
+    let h = 0;
+    const s = String(id || "");
+    for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0;
+    return PALETTE[h % PALETTE.length];
+  }
+
+  function esc(s) {
+    return String(s == null ? "" : s)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+  }
+
+  function urlPath(url) {
+    try {
+      const u = new URL(url, location.href);
+      return u.pathname + u.search;
+    } catch (_) {
+      return url || "";
+    }
+  }
+
+  function pathnameOnly(url) {
+    try { return new URL(url, location.href).pathname; } catch (_) { return url || ""; }
+  }
+
+  function normalizeEndpoint(url) {
+    try {
+      const u = new URL(url, location.href);
+      const parts = u.pathname.split("/").map((seg) => {
+        if (!seg) return seg;
+        if (/^\d+$/.test(seg)) return ":id";
+        if (/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(seg)) return ":id";
+        if (/^[0-9a-f]{16,}$/i.test(seg)) return ":id";
+        if (/^[A-Za-z0-9_-]{20,}$/.test(seg) && /\d/.test(seg)) return ":id";
+        return seg;
+      });
+      return u.origin + parts.join("/");
+    } catch (_) {
+      return url || "";
+    }
+  }
+
+  function parseQuery(url) {
+    try { return [...new URL(url, location.href).searchParams.entries()]; } catch (_) { return []; }
+  }
+
+  function statusClass(status, error) {
+    if (error || !status) return "fail";
+    if (status >= 500) return "s5";
+    if (status >= 400) return "s4";
+    if (status >= 300) return "s3";
+    if (status >= 200) return "s2";
+    return "fail";
+  }
+
+  /* -------------------- capture relay -------------------- */
+
+  window.addEventListener("message", function (event) {
+    try {
+      if (event.source !== window) return;
+      const data = event.data;
+      if (!data || typeof data !== "object") return;
+      if (data.type === CHANNEL && data.payload) {
+        ingest(data.payload);
+        return;
+      }
+      if (data.type === "__LOCUS_CMD_V1__" && data.cmd) {
+        const cmd = data.cmd;
+        if (cmd === "set-annotate") setAnnotate(!!data.payload);
+        else if (cmd === "toggle-annotate") setAnnotate(!state.annotateOn);
+        else if (cmd === "set-panel") setPanel(!!data.payload);
+        else if (cmd === "toggle-panel") setPanel(!state.panelOpen);
+        else if (cmd === "set-inspect") setInspect(!!data.payload);
+        else if (cmd === "toggle-inspect") setInspect(!state.inspectOn);
+        else if (cmd === "clear") clearAll();
+      }
+    } catch (_) {}
+  });
+
+  function ingest(record) {
+    if (!record || !record.id) return;
+    if (record.url && /^(chrome|chrome-extension|moz-extension|about|devtools|edge):/i.test(record.url)) return;
+    const existing = state.records.findIndex((r) => r.id === record.id);
+    if (existing >= 0) state.records[existing] = record;
+    else state.records.push(record);
+    if (state.records.length > MAX_RECORDS) {
+      const dropped = state.records.splice(0, state.records.length - MAX_RECORDS);
+      dropped.forEach((r) => {
+        state.mappings.delete(r.id);
+        clearMatchTimers(r.id);
+      });
+    }
+    try {
+      chrome.runtime.sendMessage({ type: "capture", record: record }, function () {
+        void chrome.runtime.lastError;
+      });
+    } catch (_) {}
+    scheduleMatch(record);
+    if (isTop) renderPanelSoft();
+    updateDebug();
+  }
+
+  /* -------------------- value extraction -------------------- */
+
+  function extractValues(body, contentType) {
+    if (!body || typeof body !== "string") return [];
+    const ct = (contentType || "").toLowerCase();
+    let data = body;
+    const looksJson = ct.includes("json") || /^\s*[{[]/.test(body);
+    if (looksJson) {
+      try { data = JSON.parse(body); } catch (_) { data = body; }
+    }
+    const values = [];
+    const seen = new Set();
+
+    function add(s) {
+      if (s == null) return;
+      const str = String(s).trim();
+      if (str.length < 2 || str.length > 180) return;
+      if (STOP_WORDS.has(str.toLowerCase())) return;
+      if (/^\d{1,2}$/.test(str)) return;
+      if (/^data:/i.test(str)) return;
+      if (/^[A-Za-z0-9+/=._-]{80,}$/.test(str) && !/\s/.test(str)) return;
+      try {
+        if (/^[\s\p{P}]+$/u.test(str)) return;
+      } catch (_) {
+        if (/^[\s.,;:!?()[\]{}'"]+$/.test(str)) return;
+      }
+      const key = str.toLowerCase();
+      if (seen.has(key)) return;
+      seen.add(key);
+      values.push(str);
+    }
+
+    function walk(v, depth) {
+      if (depth > 8 || values.length > 200) return;
+      if (v == null) return;
+      const t = typeof v;
+      if (t === "string") add(v);
+      else if (t === "number") {
+        if (!Number.isFinite(v)) return;
+        const abs = Math.abs(v);
+        if (abs >= 100 || String(Math.abs(Math.trunc(v))).length >= 3) add(String(v));
+      } else if (t === "boolean") return;
+      else if (Array.isArray(v)) {
+        for (let i = 0; i < v.length; i++) walk(v[i], depth + 1);
+      } else if (t === "object") {
+        const keys = Object.keys(v);
+        for (let i = 0; i < keys.length; i++) walk(v[keys[i]], depth + 1);
+      }
+    }
+
+    if (typeof data === "string") {
+      const tokens = data.split(/\s+/).filter((w) => w.length >= 4 && w.length <= 80);
+      for (let i = 0; i < Math.min(tokens.length, 40); i++) add(tokens[i]);
+    } else {
+      walk(data, 0);
+    }
+    values.sort((a, b) => b.length - a.length);
+    return values.slice(0, MAX_VALUES);
+  }
+
+  function contentTypeOf(rec) {
+    const h = rec.responseHeaders || {};
+    for (const k in h) {
+      if (k.toLowerCase() === "content-type") return h[k] || "";
+    }
+    return "";
+  }
+
+  /* -------------------- DOM search -------------------- */
+
+  function isOurNode(el) {
+    if (!el) return false;
+    const tag = el.tagName || "";
+    if (tag === "LOCUS-ROOT") return true;
+    try {
+      if (el.getRootNode && el.getRootNode() instanceof ShadowRoot) {
+        const host = el.getRootNode().host;
+        if (host && host.tagName === "LOCUS-ROOT") return true;
+      }
+      if (el.closest && el.closest(HOST_TAG)) return true;
+    } catch (_) {}
+    return false;
+  }
+
+  function isVisible(el) {
+    try {
+      if (!el || !el.isConnected) return false;
+      if (isOurNode(el)) return false;
+      const style = window.getComputedStyle(el);
+      if (!style || style.display === "none" || style.visibility === "hidden" || style.opacity === "0") return false;
+      const r = el.getBoundingClientRect();
+      return r.width > 0 || r.height > 0 || el.offsetWidth > 0 || el.offsetHeight > 0;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function hasBoundary(text, value, idx) {
+    const before = idx <= 0 ? "" : text.charAt(idx - 1);
+    const after = idx + value.length >= text.length ? "" : text.charAt(idx + value.length);
+    const word = /[A-Za-z0-9_\u00C0-\u024F]/;
+    const v0 = value.charAt(0);
+    const v1 = value.charAt(value.length - 1);
+    if (before && word.test(before) && word.test(v0)) return false;
+    if (after && word.test(after) && word.test(v1)) return false;
+    return true;
+  }
+
+  function textHasValue(text, value) {
+    if (!text || !value) return false;
+    let idx = text.indexOf(value);
+    if (idx !== -1) return hasBoundary(text, value, idx);
+    if (value.length >= 4) {
+      const lower = text.toLowerCase();
+      const needle = value.toLowerCase();
+      idx = lower.indexOf(needle);
+      if (idx !== -1) return hasBoundary(text, value, idx);
+    }
+    return false;
+  }
+
+  function searchDom(values) {
+    const matches = [];
+    if (!values || !values.length) return matches;
+    const root = document.body || document.documentElement;
+    if (!root) return matches;
+
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
+      acceptNode: function (node) {
+        const p = node.parentElement;
+        if (!p) return NodeFilter.FILTER_REJECT;
+        if (SKIP_TAGS.has(p.tagName)) return NodeFilter.FILTER_REJECT;
+        if (isOurNode(p)) return NodeFilter.FILTER_REJECT;
+        const t = node.nodeValue;
+        if (!t || !t.trim()) return NodeFilter.FILTER_REJECT;
+        return NodeFilter.FILTER_ACCEPT;
+      }
+    });
+
+    let scanned = 0;
+    let node;
+    while ((node = walker.nextNode()) && scanned < MAX_SCAN_NODES) {
+      scanned++;
+      const text = node.nodeValue;
+      for (let i = 0; i < values.length; i++) {
+        const v = values[i];
+        if (textHasValue(text, v)) {
+          const el = node.parentElement;
+          if (el && isVisible(el)) matches.push({ el: el, value: v, how: "text" });
+        }
+      }
+    }
+
+    const elWalker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT, {
+      acceptNode: function (el) {
+        if (SKIP_TAGS.has(el.tagName)) return NodeFilter.FILTER_REJECT;
+        if (isOurNode(el)) return NodeFilter.FILTER_REJECT;
+        return NodeFilter.FILTER_ACCEPT;
+      }
+    });
+    let elScanned = 0;
+    let el;
+    while ((el = elWalker.nextNode()) && elScanned < MAX_SCAN_NODES) {
+      elScanned++;
+      for (let a = 0; a < ATTRS.length; a++) {
+        const attr = ATTRS[a];
+        let val = "";
+        try { val = el.getAttribute(attr) || (attr === "value" ? el.value : "") || ""; } catch (_) { val = ""; }
+        if (!val) continue;
+        for (let i = 0; i < values.length; i++) {
+          const v = values[i];
+          if (val === v || textHasValue(String(val), v)) {
+            if (isVisible(el)) matches.push({ el: el, value: v, how: "attr:" + attr });
+          }
+        }
+      }
+    }
+    return matches;
+  }
+
+  function isTooLarge(el) {
+    try {
+      if (!el || el === document.body || el === document.documentElement) return true;
+      const id = (el.id || "").toLowerCase();
+      const rect = el.getBoundingClientRect();
+      const vw = Math.max(window.innerWidth, 1);
+      const vh = Math.max(document.documentElement.scrollHeight || window.innerHeight, window.innerHeight, 1);
+      const covers = rect.height > window.innerHeight * 0.88 && rect.width > vw * 0.88;
+      if (covers && (id === "root" || id === "app" || id === "__next" || id === "app-root")) return true;
+      if (rect.height > vh * 0.7 && rect.width > vw * 0.9) return true;
+      return false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function walkUpToBlock(el) {
+    let cur = el;
+    let candidate = el;
+    let steps = 0;
+    while (cur && cur !== document.body && cur !== document.documentElement && steps < 12) {
+      steps++;
+      if (BLOCK_TAGS.has(cur.tagName)) return cur;
+      let role = "";
+      try { role = (cur.getAttribute && cur.getAttribute("role")) || ""; } catch (_) {}
+      if (role === "listitem" || role === "article" || role === "row" || role === "group") return cur;
+      let cls = "";
+      try {
+        cls = typeof cur.className === "string" ? cur.className.toLowerCase() : "";
+      } catch (_) {}
+      if (/\b(card|item|row|tile|user|stat|widget|panel|block|entry|post|comment|section|module|cell)\b/.test(cls)) {
+        return cur;
+      }
+      try {
+        const style = window.getComputedStyle(cur);
+        const display = style && style.display;
+        if ((display === "block" || display === "flex" || display === "grid") && cur.offsetHeight >= 40 && cur.offsetWidth >= 60) {
+          candidate = cur;
+          const parent = cur.parentElement;
+          if (parent && parent.children && parent.children.length >= 2) {
+            let similar = 0;
+            for (let i = 0; i < parent.children.length; i++) {
+              if (parent.children[i].tagName === cur.tagName) similar++;
+            }
+            if (similar >= 2 && similar >= parent.children.length * 0.5) return cur;
+          }
+        }
+      } catch (_) {}
+      cur = cur.parentElement;
+    }
+    return candidate;
+  }
+
+  function lca(a, b) {
+    const parents = new Set();
+    let n = a;
+    let guard = 0;
+    while (n && guard++ < 40) {
+      parents.add(n);
+      n = n.parentElement;
+    }
+    n = b;
+    guard = 0;
+    while (n && guard++ < 40) {
+      if (parents.has(n)) return n;
+      n = n.parentElement;
+    }
+    return null;
+  }
+
+  function nearestCommonContainers(elements) {
+    const uniq = [];
+    const seen = new Set();
+    for (let i = 0; i < elements.length; i++) {
+      const el = elements[i];
+      if (!el || !el.isConnected || seen.has(el)) continue;
+      seen.add(el);
+      uniq.push(el);
+    }
+    if (!uniq.length) return [];
+    if (uniq.length === 1) {
+      const block = walkUpToBlock(uniq[0]);
+      return [isTooLarge(block) ? uniq[0] : block];
+    }
+
+    let common = uniq[0];
+    for (let i = 1; i < uniq.length; i++) {
+      common = lca(common, uniq[i]);
+      if (!common || common === document.body || common === document.documentElement) break;
+    }
+
+    if (common && !isTooLarge(common) && common !== document.body && common !== document.documentElement) {
+      return [common];
+    }
+
+    const blocks = [];
+    const blockSet = new Set();
+    for (let i = 0; i < uniq.length; i++) {
+      const b = walkUpToBlock(uniq[i]);
+      const use = b && !isTooLarge(b) ? b : uniq[i];
+      if (!blockSet.has(use)) {
+        blockSet.add(use);
+        blocks.push(use);
+      }
+    }
+
+    const byParent = new Map();
+    for (let i = 0; i < blocks.length; i++) {
+      const p = blocks[i].parentElement;
+      if (!p || isTooLarge(p)) continue;
+      if (!byParent.has(p)) byParent.set(p, []);
+      byParent.get(p).push(blocks[i]);
+    }
+    const merged = [];
+    const used = new Set();
+    byParent.forEach(function (kids, parent) {
+      if (kids.length >= 2 && kids.length >= Math.ceil(blocks.length * 0.5) && !isTooLarge(parent)) {
+        merged.push(parent);
+        kids.forEach(function (k) { used.add(k); });
+      }
+    });
+    for (let i = 0; i < blocks.length; i++) {
+      if (!used.has(blocks[i])) merged.push(blocks[i]);
+    }
+    return merged.length ? merged : blocks;
+  }
+
+  /* -------------------- mapping -------------------- */
+
+  function getMapping(id) {
+    if (!state.mappings.has(id)) {
+      state.mappings.set(id, { containers: [], reason: "", confidence: 0, values: [] });
+    }
+    return state.mappings.get(id);
+  }
+
+  function overlaps(a, b) {
+    if (!a || !b) return false;
+    return a === b || (a.contains && a.contains(b)) || (b.contains && b.contains(a));
+  }
+
+  function elementAlreadyDataMatched(el, exceptId) {
+    for (const [id, m] of state.mappings) {
+      if (id === exceptId) continue;
+      for (let i = 0; i < m.containers.length; i++) {
+        const c = m.containers[i];
+        if (c.reason === "data" && overlaps(c.el, el)) return true;
+      }
+    }
+    return false;
+  }
+
+  function purgeOverlappingTiming(keepEl, keepId) {
+    state.mappings.forEach(function (m, id) {
+      const before = m.containers.length;
+      m.containers = m.containers.filter(function (c) {
+        if (id === keepId && c.reason === "data") return true;
+        if (c.reason !== "timing") return true;
+        return !overlaps(c.el, keepEl);
+      });
+      if (m.containers.length !== before && !m.containers.some(function (c) { return c.reason === "data"; })) {
+        const hasTiming = m.containers.some(function (c) { return c.reason === "timing"; });
+        m.reason = hasTiming ? "timing" : "";
+        m.confidence = hasTiming ? 0.4 : 0;
+      }
+    });
+  }
+
+  function setDataMapping(record, containers, values) {
+    const m = getMapping(record.id);
+    m.values = values;
+    const next = containers
+      .filter((el) => el && el.isConnected && !isOurNode(el) && !isTooLarge(el))
+      .map((el) => ({ el: el, reason: "data", confidence: 0.9 }));
+    if (!next.length) return false;
+    const timingOnly = m.containers.filter((c) => c.reason === "timing");
+    m.containers = next.concat(
+      timingOnly.filter((c) => c.el && c.el.isConnected && next.every((n) => !overlaps(n.el, c.el)))
+    );
+    m.reason = "data";
+    m.confidence = 0.9;
+    next.forEach(function (n) { purgeOverlappingTiming(n.el, record.id); });
+    return true;
+  }
+
+  function addTimingMapping(record, el) {
+    if (!el || !el.isConnected || isOurNode(el) || isTooLarge(el)) return;
+    if (elementAlreadyDataMatched(el, record.id)) return;
+    const block = walkUpToBlock(el);
+    const target = block && !isTooLarge(block) ? block : el;
+    if (isTooLarge(target) || isOurNode(target)) return;
+    if (elementAlreadyDataMatched(target, record.id)) return;
+    const m = getMapping(record.id);
+    for (let i = 0; i < m.containers.length; i++) {
+      const c = m.containers[i];
+      if (c.el === target || (c.el && (c.el.contains(target) || target.contains(c.el)))) {
+        if (c.reason === "data") return;
+        return;
+      }
+    }
+    m.containers.push({ el: target, reason: "timing", confidence: 0.4 });
+    if (!m.reason) {
+      m.reason = "timing";
+      m.confidence = 0.4;
+    }
+  }
+
+  function matchRecord(record) {
+    if (!record || (record.error && !record.responseBody)) return;
+    const ct = contentTypeOf(record);
+    if (ct && !/json|text|javascript|xml|html/i.test(ct) && !/^\s*[{[]/.test(record.responseBody || "")) return;
+    const values = extractValues(record.responseBody || "", ct);
+    if (!values.length) return;
+    const hits = searchDom(values);
+    if (!hits.length) return;
+    function isWeakValue(v) {
+      if (v == null) return true;
+      const s = String(v);
+      if (/^\d{1,5}$/.test(s)) return true;
+      if (s.length < 4) return true;
+      return false;
+    }
+    const strongHits = hits.filter(function (h) { return !isWeakValue(h.value); });
+    const used = strongHits.length ? strongHits : hits;
+    const valueSet = new Set(used.map((h) => h.value));
+    const containers = nearestCommonContainers(used.map((h) => h.el));
+    setDataMapping(record, containers, [...valueSet]);
+  }
+
+  function clearMatchTimers(id) {
+    const timers = state.matchTimers.get(id);
+    if (timers) timers.forEach(function (t) { clearTimeout(t); });
+    state.matchTimers.delete(id);
+    state.matchUntil.delete(id);
+  }
+
+  function scheduleMatch(record) {
+    clearMatchTimers(record.id);
+    const until = (record.completedAt || Date.now()) + MATCH_WINDOW_MS;
+    state.matchUntil.set(record.id, until);
+    const delays = [0, 120, 350, 800, 1600, 3000];
+    const timers = delays.map(function (d) {
+      return setTimeout(function () {
+        try {
+          matchRecord(record);
+          if (state.annotateOn) renderOverlays();
+          if (isTop) renderPanelSoft();
+          updateDebug();
+        } catch (_) {}
+      }, d);
+    });
+    state.matchTimers.set(record.id, timers);
+  }
+
+  /* -------------------- mutation observer (timing + rematch) -------------------- */
+
+  let mutTimer = null;
+  let pendingMuts = [];
+
+  function flushMutations() {
+    const batch = pendingMuts;
+    pendingMuts = [];
+    mutTimer = null;
+    try {
+      const now = Date.now();
+      let needRematch = false;
+      state.matchUntil.forEach(function (until) {
+        if (until >= now) needRematch = true;
+      });
+      if (needRematch) {
+        for (let i = 0; i < state.records.length; i++) {
+          const r = state.records[i];
+          const until = state.matchUntil.get(r.id);
+          if (until && until >= now) matchRecord(r);
+        }
+      }
+
+      const recent = state.records.filter(function (r) {
+        return r.completedAt && now - r.completedAt <= TIMING_WINDOW_MS && !r.error;
+      });
+      if (recent.length) {
+        const newest = recent[recent.length - 1];
+        const roots = new Set();
+        for (let i = 0; i < batch.length; i++) {
+          const m = batch[i];
+          if (m.type === "childList") {
+            const added = m.addedNodes;
+            for (let j = 0; j < added.length; j++) {
+              const n = added[j];
+              if (n.nodeType === 1) {
+                if (!isOurNode(n)) roots.add(n);
+              } else if (n.nodeType === 3 && n.parentElement && !isOurNode(n.parentElement)) {
+                roots.add(n.parentElement);
+              }
+            }
+          } else if (m.type === "characterData" && m.target && m.target.parentElement && !isOurNode(m.target.parentElement)) {
+            roots.add(m.target.parentElement);
+          }
+        }
+        roots.forEach(function (el) {
+          addTimingMapping(newest, el);
+        });
+      }
+
+      if (state.annotateOn) renderOverlays();
+      if (isTop) renderPanelSoft();
+      updateDebug();
+    } catch (_) {}
+  }
+
+  function startObserver() {
+    const root = document.documentElement;
+    if (!root || startObserver.started) return;
+    startObserver.started = true;
+    try {
+      const obs = new MutationObserver(function (mutations) {
+        for (let i = 0; i < mutations.length; i++) {
+          const m = mutations[i];
+          if (m.target && isOurNode(m.target)) continue;
+          pendingMuts.push(m);
+        }
+        if (pendingMuts.length > 400) pendingMuts = pendingMuts.slice(-200);
+        if (!mutTimer) mutTimer = setTimeout(flushMutations, 80);
+      });
+      obs.observe(root, { childList: true, subtree: true, characterData: true });
+    } catch (_) {}
+  }
+
+  /* -------------------- UI -------------------- */
+
+  const CSS = `
+:host {
+  all: initial;
+  display: block !important;
+  position: fixed !important;
+  inset: 0 !important;
+  width: 100vw !important;
+  height: 100vh !important;
+  pointer-events: none !important;
+  z-index: 2147483646 !important;
+  font-family: "IBM Plex Sans", "Noto Sans SC", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, sans-serif;
+  color: #e8e6df;
+  line-height: 1.45;
+  font-size: 13px;
+}
+* { box-sizing: border-box; }
+.overlays { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+.box {
+  position: absolute;
+  border: 2px solid var(--c, #e85d04);
+  border-radius: 6px;
+  box-shadow: 0 0 0 1px rgba(0,0,0,.28), inset 0 0 0 1px rgba(255,255,255,.12);
+  background: color-mix(in srgb, var(--c, #e85d04) 8%, transparent);
+  pointer-events: auto;
+  cursor: pointer;
+  transition: box-shadow .15s ease, background .15s ease;
+}
+.box:hover, .box.selected {
+  background: color-mix(in srgb, var(--c, #e85d04) 16%, transparent);
+  box-shadow: 0 0 0 1px rgba(0,0,0,.28), 0 0 16px color-mix(in srgb, var(--c, #e85d04) 55%, transparent);
+}
+.box.selected { border-width: 3px; }
+.badges {
+  position: absolute;
+  top: -10px;
+  left: 8px;
+  display: flex;
+  gap: 4px;
+  pointer-events: auto;
+}
+.badge {
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--c, #e85d04);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 1px 3px rgba(0,0,0,.4);
+  cursor: pointer;
+  font-variant-numeric: tabular-nums;
+}
+.tooltip {
+  position: absolute;
+  pointer-events: none;
+  max-width: 360px;
+  background: #141821;
+  color: #e8e6df;
+  border: 1px solid rgba(255,255,255,.1);
+  border-radius: 8px;
+  padding: 8px 10px;
+  box-shadow: 0 8px 28px rgba(0,0,0,.4);
+  z-index: 3;
+  font-size: 12px;
+}
+.tooltip .row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.tooltip .path { color: #b8c0b0; word-break: break-all; margin-top: 4px; font-family: "IBM Plex Mono", "SF Mono", ui-monospace, monospace; font-size: 11px; }
+.tooltip .meta { color: #8b9078; margin-top: 4px; }
+.chip {
+  display: inline-flex; align-items: center; padding: 1px 6px; border-radius: 4px;
+  font-size: 10px; font-weight: 700; letter-spacing: .04em; background: #2a3140; color: #d5ddd3;
+}
+.chip.get, .chip.s2 { background: #0a9396; color: #fff; }
+.chip.post, .chip.s4 { background: #e85d04; color: #fff; }
+.chip.put, .chip.patch { background: #5a189a; color: #fff; }
+.chip.delete, .chip.s5, .chip.fail { background: #9b2226; color: #fff; }
+.chip.s3 { background: #0077b6; color: #fff; }
+.inspect-box {
+  position: absolute; border: 2px dashed #3dcfbf; border-radius: 4px;
+  background: rgba(61,207,191,.08); pointer-events: none; z-index: 2;
+}
+.inspect-pop {
+  position: absolute; pointer-events: auto; max-width: 380px; min-width: 240px;
+  background: #141821; border: 1px solid rgba(255,255,255,.12); border-radius: 10px;
+  padding: 10px 12px; box-shadow: 0 12px 36px rgba(0,0,0,.45); z-index: 4; font-size: 12px;
+}
+.inspect-pop h4 { margin: 0 0 8px; font-size: 12px; color: #3dcfbf; font-weight: 600; }
+.inspect-pop .empty { color: #8b9078; }
+.inspect-pop .ir { padding: 6px 0; border-top: 1px solid rgba(255,255,255,.06); cursor: pointer; }
+.inspect-pop .ir:hover { color: #ff7a45; }
+.panel {
+  position: absolute; top: 72px; right: 20px; width: 440px; height: min(680px, calc(100vh - 100px));
+  min-width: 320px; min-height: 240px; max-width: calc(100vw - 16px); max-height: calc(100vh - 16px);
+  pointer-events: auto; display: flex; flex-direction: column;
+  background: #12151c; color: #e8e6df; border-radius: 14px;
+  border: 1px solid rgba(255,255,255,.08);
+  box-shadow: 0 18px 50px rgba(0,0,0,.48), 0 0 0 1px rgba(232,93,4,.18);
+  overflow: hidden;
+}
+.panel[hidden], .tooltip[hidden], .inspect-box[hidden], .inspect-pop[hidden], .ctx[hidden] { display: none !important; }
+.panel-head {
+  display: flex; align-items: center; gap: 8px; padding: 10px 12px;
+  background: linear-gradient(90deg, #1a140f 0%, #151a1c 60%);
+  cursor: grab; user-select: none; border-bottom: 1px solid rgba(255,255,255,.06);
+}
+.panel-head:active { cursor: grabbing; }
+.logo {
+  width: 22px; height: 22px; border-radius: 6px; flex: none;
+  background: conic-gradient(from 200deg, #e85d04, #0a9396, #e85d04);
+  display: grid; place-items: center; font-size: 11px; font-weight: 800; color: #fff;
+}
+.panel-head h1 { font-size: 13px; margin: 0; font-weight: 650; letter-spacing: .02em; flex: 1; }
+.panel-head .counts { font-size: 11px; color: #8b9078; margin-right: 4px; }
+.icon-btn {
+  appearance: none; border: 0; background: transparent; color: #c3c7b0;
+  width: 26px; height: 26px; border-radius: 6px; cursor: pointer; font-size: 14px;
+}
+.icon-btn:hover { background: rgba(255,255,255,.08); color: #fff; }
+.toolbar { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 10px; border-bottom: 1px solid rgba(255,255,255,.06); align-items: center; }
+.toolbar input[type="search"] {
+  flex: 1 1 140px; min-width: 0; height: 28px; border-radius: 6px; border: 1px solid rgba(255,255,255,.1);
+  background: #1a1f2a; color: #e8e6df; padding: 0 8px; outline: none; font: inherit; font-size: 12px;
+}
+.toolbar input[type="search"]:focus { border-color: #e85d04; }
+.toolbar select {
+  height: 28px; border-radius: 6px; border: 1px solid rgba(255,255,255,.1);
+  background: #1a1f2a; color: #e8e6df; font: inherit; font-size: 12px; padding: 0 4px;
+}
+.tabs { display: flex; background: #1a1f2a; border-radius: 6px; padding: 2px; }
+.tabs button {
+  appearance: none; border: 0; background: transparent; color: #8b9078;
+  height: 24px; padding: 0 10px; border-radius: 5px; cursor: pointer; font: inherit; font-size: 12px;
+}
+.tabs button.on { background: #e85d04; color: #fff; }
+.actions { display: flex; gap: 4px; margin-left: auto; }
+.btn {
+  appearance: none; border: 1px solid rgba(255,255,255,.1); background: #1a1f2a; color: #e8e6df;
+  height: 28px; padding: 0 8px; border-radius: 6px; cursor: pointer; font: inherit; font-size: 11px;
+}
+.btn:hover { border-color: #e85d04; color: #fff; }
+.btn.danger:hover { border-color: #9b2226; background: #3a1416; }
+.body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.list { flex: 1; min-height: 0; overflow: auto; padding: 4px 0; }
+.row {
+  display: grid; grid-template-columns: 54px 1fr 44px 52px; gap: 6px; align-items: center;
+  padding: 7px 12px; cursor: pointer; border-left: 3px solid transparent;
+}
+.row:hover { background: rgba(255,255,255,.04); }
+.row.on { background: rgba(232,93,4,.12); border-left-color: var(--c, #e85d04); }
+.row .method { font-size: 10px; font-weight: 700; text-align: center; }
+.row .url { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: "IBM Plex Mono", "SF Mono", ui-monospace, monospace; font-size: 11px; color: #cfd4c6; }
+.row .st, .row .dur { font-size: 11px; font-variant-numeric: tabular-nums; text-align: right; color: #8b9078; }
+.row .st.s2 { color: #3dcfbf; }
+.row .st.s4, .row .st.s5, .row .st.fail { color: #ff7a45; }
+.empty { padding: 28px 16px; text-align: center; color: #8b9078; font-size: 12px; }
+.details {
+  flex: 0 0 46%; min-height: 120px; overflow: auto; border-top: 1px solid rgba(255,255,255,.08);
+  padding: 10px 12px 16px; background: #0e1118;
+}
+.details h3 { margin: 0 0 6px; font-size: 12px; color: #3dcfbf; font-weight: 650; }
+.details .full-url { font-family: "IBM Plex Mono", ui-monospace, monospace; font-size: 11px; word-break: break-all; color: #d5ddd3; margin-bottom: 8px; }
+.kv { width: 100%; border-collapse: collapse; font-size: 11px; margin-bottom: 8px; }
+.kv td { padding: 2px 0; vertical-align: top; }
+.kv td.k { color: #8b9078; padding-right: 10px; white-space: nowrap; }
+.kv td.v { word-break: break-all; font-family: "IBM Plex Mono", ui-monospace, monospace; }
+.sec { margin-top: 10px; }
+.sec-h { font-size: 11px; color: #b8c0b0; margin-bottom: 4px; font-weight: 650; display: flex; justify-content: space-between; }
+.pre {
+  background: #161b24; border: 1px solid rgba(255,255,255,.06); border-radius: 8px;
+  padding: 8px; font-family: "IBM Plex Mono", ui-monospace, monospace; font-size: 11px;
+  white-space: pre-wrap; word-break: break-word; max-height: 240px; overflow: auto; color: #d5ddd3;
+}
+.j-key { color: #3dcfbf; }
+.j-str { color: #f4a261; }
+.j-num { color: #e9c46a; }
+.j-bool, .j-null { color: #c77dff; }
+.j-toggle { cursor: pointer; color: #8b9078; margin-right: 4px; user-select: none; }
+.j-children { margin-left: 14px; border-left: 1px dashed rgba(255,255,255,.08); padding-left: 8px; }
+.j-children.closed { display: none; }
+.reason { font-size: 11px; color: #8b9078; margin: 6px 0; }
+.stats { flex: 1; overflow: auto; }
+.srow {
+  display: grid; grid-template-columns: 54px 1fr 40px 70px 50px; gap: 6px; align-items: center;
+  padding: 8px 12px; border-bottom: 1px solid rgba(255,255,255,.04); cursor: pointer; font-size: 11px;
+}
+.srow:hover { background: rgba(255,255,255,.04); }
+.srow .ep { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: "IBM Plex Mono", ui-monospace, monospace; color: #cfd4c6; }
+.shead { color: #8b9078; font-size: 10px; text-transform: uppercase; letter-spacing: .06em; }
+.resize {
+  position: absolute; right: 2px; bottom: 2px; width: 14px; height: 14px; cursor: nwse-resize;
+  background: linear-gradient(135deg, transparent 50%, #e85d04 50%);
+  opacity: .7; pointer-events: auto;
+}
+.ctx {
+  position: absolute; min-width: 220px; max-width: 360px;
+  max-height: min(420px, calc(100vh - 16px)); overflow: auto;
+  pointer-events: auto; z-index: 7;
+  background: #141821; color: #e8e6df;
+  border: 1px solid rgba(255,255,255,.12); border-radius: 10px;
+  padding: 6px; box-shadow: 0 12px 36px rgba(0,0,0,.5);
+}
+.ctx-h {
+  font-size: 11px; color: #d5ddd3; font-weight: 650; padding: 6px 8px 4px;
+  font-family: "IBM Plex Mono", "SF Mono", ui-monospace, monospace;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.ctx-group + .ctx-group {
+  border-top: 1px solid rgba(255,255,255,.06);
+  margin-top: 4px; padding-top: 4px;
+}
+.ctx button {
+  display: block; width: 100%; text-align: left; appearance: none;
+  border: 0; background: transparent; color: #e8e6df; font: inherit;
+  font-size: 13px; padding: 7px 8px; border-radius: 6px; cursor: pointer;
+}
+.ctx button:hover, .ctx button:focus { background: rgba(232,93,4,.2); color: #fff; outline: none; }
+.toast {
+  position: absolute; bottom: 18px; left: 50%; transform: translateX(-50%);
+  background: #1a1f2a; border: 1px solid #e85d04; color: #fff; padding: 6px 12px;
+  border-radius: 999px; font-size: 12px; pointer-events: none; z-index: 8;
+}
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-thumb { background: #2a3140; border-radius: 8px; }
+`;
+
+  function ensureHost() {
+    if (state.host && state.host.isConnected) return state.host;
+    let host = document.querySelector(HOST_TAG);
+    if (!host) host = document.createElement(HOST_TAG);
+    if (!host.shadowRoot) {
+      const root = host.attachShadow({ mode: "open" });
+      root.innerHTML =
+        "<style>" + CSS + "</style>" +
+        '<div class="overlays"></div>' +
+        '<div class="tooltip" hidden></div>' +
+        '<div class="inspect-box" hidden></div>' +
+        '<div class="inspect-pop" hidden></div>' +
+        '<div class="panel" hidden></div>' +
+        '<div class="ctx" hidden role="menu"></div>' +
+        '<div class="toast" hidden></div>';
+    }
+    const parent = document.documentElement;
+    if (parent && host.parentNode !== parent) parent.appendChild(host);
+    state.host = host;
+    return host;
+  }
+
+  function shadow() {
+    const h = ensureHost();
+    return h.shadowRoot;
+  }
+
+  function toast(msg) {
+    if (!isTop) return;
+    const el = shadow().querySelector(".toast");
+    el.textContent = msg;
+    el.hidden = false;
+    clearTimeout(toast._t);
+    toast._t = setTimeout(function () { el.hidden = true; }, 1600);
+  }
+
+  function liveContainers(id) {
+    const m = state.mappings.get(id);
+    if (!m) return [];
+    return m.containers.filter(function (c) { return c.el && c.el.isConnected; });
+  }
+
+  function allRegions() {
+    const list = [];
+    for (let i = 0; i < state.records.length; i++) {
+      const rec = state.records[i];
+      const cons = liveContainers(rec.id);
+      for (let j = 0; j < cons.length; j++) {
+        list.push({ rec: rec, recIndex: i + 1, mapping: cons[j] });
+      }
+    }
+    return list;
+  }
+
+  function groupRegionsByElement() {
+    const map = new Map();
+    const regions = allRegions();
+    for (let i = 0; i < regions.length; i++) {
+      const r = regions[i];
+      if (!map.has(r.mapping.el)) map.set(r.mapping.el, []);
+      map.get(r.mapping.el).push(r);
+    }
+    return map;
+  }
+
+  function renderOverlays() {
+    const host = ensureHost();
+    const ov = host.shadowRoot.querySelector(".overlays");
+    if (!state.annotateOn) {
+      ov.innerHTML = "";
+      return;
+    }
+    const grouped = groupRegionsByElement();
+    const html = [];
+    grouped.forEach(function (items, el) {
+      const rect = el.getBoundingClientRect();
+      if (rect.width < 2 && rect.height < 2) return;
+      const primary = items[0];
+      const color = colorFor(primary.rec.id);
+      const selected = items.some(function (it) { return it.rec.id === state.selectedId; });
+      const badges = items.map(function (it) {
+        return '<span class="badge" data-id="' + esc(it.rec.id) + '" style="--c:' + colorFor(it.rec.id) + '">' + it.recIndex + "</span>";
+      }).join("");
+      const ids = items.map(function (it) { return it.rec.id; }).join(",");
+      html.push(
+        '<div class="box' + (selected ? " selected" : "") + '" data-ids="' + esc(ids) + '" style="--c:' + color +
+        ";top:" + rect.top + "px;left:" + rect.left + "px;width:" + rect.width + "px;height:" + rect.height + 'px">' +
+        '<div class="badges">' + badges + "</div></div>"
+      );
+    });
+    ov.innerHTML = html.join("");
+  }
+
+  function hideTooltip() {
+    const t = state.host && state.host.shadowRoot && state.host.shadowRoot.querySelector(".tooltip");
+    if (t) t.hidden = true;
+  }
+
+  function showTooltip(id, x, y) {
+    const rec = state.records.find(function (r) { return r.id === id; });
+    if (!rec) return;
+    const m = state.mappings.get(id);
+    const reason = m && m.reason === "data" ? "数据匹配" : m && m.reason === "timing" ? "时序关联" : "未匹配区域";
+    const conf = m && m.confidence ? Math.round(m.confidence * 100) + "%" : "—";
+    const el = shadow().querySelector(".tooltip");
+    el.innerHTML =
+      '<div class="row"><span class="chip ' + esc((rec.method || "").toLowerCase()) + '">' + esc(rec.method) +
+      '</span><span class="chip ' + statusClass(rec.status, rec.error) + '">' +
+      esc(rec.error && !rec.status ? "ERR" : String(rec.status)) + "</span>" +
+      "<span>" + esc(String(rec.duration || 0)) + " ms</span></div>" +
+      '<div class="path">' + esc(urlPath(rec.url)) + "</div>" +
+      '<div class="meta">' + reason + " · 置信度 " + conf + (rec.initiator ? " · " + rec.initiator : "") + "</div>";
+    el.hidden = false;
+    const left = Math.min(x + 12, window.innerWidth - 328);
+    const top = Math.min(y + 12, window.innerHeight - 120);
+    el.style.left = Math.max(8, left) + "px";
+    el.style.top = Math.max(8, top) + "px";
+  }
+
+  function selectRequest(id, scroll) {
+    state.selectedId = id;
+    state.view = "list";
+    if (isTop) {
+      state.panelOpen = true;
+      renderPanel(true);
+    }
+    if (state.annotateOn) renderOverlays();
+    if (scroll) {
+      const cons = liveContainers(id);
+      if (cons.length && cons[0].el.scrollIntoView) {
+        try { cons[0].el.scrollIntoView({ behavior: "smooth", block: "center" }); } catch (_) {}
+      }
+    }
+    updateDebug();
+  }
+
+  function bindOverlayEvents() {
+    const sh = shadow();
+    const ov = sh.querySelector(".overlays");
+    if (ov._bound) return;
+    ov._bound = true;
+    ov.addEventListener("pointerover", function (e) {
+      const badge = e.target.closest && e.target.closest(".badge");
+      const box = e.target.closest && e.target.closest(".box");
+      const id = badge ? badge.getAttribute("data-id") : box && (box.getAttribute("data-ids") || "").split(",")[0];
+      if (id) showTooltip(id, e.clientX, e.clientY);
+    });
+    ov.addEventListener("pointermove", function (e) {
+      const tip = sh.querySelector(".tooltip");
+      if (tip && !tip.hidden) {
+        const left = Math.min(e.clientX + 12, window.innerWidth - 328);
+        const top = Math.min(e.clientY + 12, window.innerHeight - 120);
+        tip.style.left = Math.max(8, left) + "px";
+        tip.style.top = Math.max(8, top) + "px";
+      }
+    });
+    ov.addEventListener("pointerout", function (e) {
+      if (!ov.contains(e.relatedTarget)) hideTooltip();
+    });
+    ov.addEventListener("click", function (e) {
+      const badge = e.target.closest && e.target.closest(".badge");
+      const box = e.target.closest && e.target.closest(".box");
+      const id = badge ? badge.getAttribute("data-id") : box && (box.getAttribute("data-ids") || "").split(",")[0];
+      if (!id) return;
+      e.preventDefault();
+      e.stopPropagation();
+      selectRequest(id, false);
+    });
+  ov.addEventListener("pointerup", function (e) {
+    if (e.button !== 2) return;
+    const box = e.target.closest && e.target.closest(".box");
+    if (openBoxMenu(box, e.clientX, e.clientY, e)) e.__locusCtxHandled = true;
+  });
+  ov.addEventListener("contextmenu", function (e) {
+    if (e.__locusCtxHandled) {
+      e.preventDefault();
+      e.stopPropagation();
+      return;
+    }
+    const box = e.target.closest && e.target.closest(".box");
+    if (openBoxMenu(box, e.clientX, e.clientY, e)) e.__locusCtxHandled = true;
+  });
+}
+
+  let posRaf = 0;
+  function scheduleOverlaySync() {
+    hideCtx();
+    if (posRaf) return;
+    posRaf = requestAnimationFrame(function () {
+      posRaf = 0;
+      if (state.annotateOn) renderOverlays();
+    });
+  }
+
+  function bindWindowSignals() {
+    if (bindWindowSignals.done) return;
+    bindWindowSignals.done = true;
+    window.addEventListener("scroll", scheduleOverlaySync, true);
+    window.addEventListener("resize", scheduleOverlaySync, true);
+    document.addEventListener("keydown", function (e) {
+      if (!e.altKey || !e.shiftKey || e.ctrlKey || e.metaKey) return;
+      if (e.code === "KeyR") {
+        e.preventDefault();
+        setAnnotate(!state.annotateOn);
+      } else if (e.code === "KeyP" && isTop) {
+        e.preventDefault();
+        setPanel(!state.panelOpen);
+      }
+    }, true);
+    document.addEventListener("mousemove", onInspectMove, true);
+    document.addEventListener("click", onInspectClick, true);
+  }
+
+  /* -------------------- panel -------------------- */
+
+  function filteredRecords() {
+    const q = (state.filters.q || "").trim().toLowerCase();
+    const method = state.filters.method;
+    const status = state.filters.status;
+    return state.records.filter(function (r) {
+      if (method && r.method !== method) return false;
+      const sc = statusClass(r.status, r.error);
+      if (status === "2xx" && sc !== "s2") return false;
+      if (status === "3xx" && sc !== "s3") return false;
+      if (status === "4xx" && sc !== "s4") return false;
+      if (status === "5xx" && sc !== "s5") return false;
+      if (status === "fail" && sc !== "fail" && sc !== "s4" && sc !== "s5") return false;
+      if (!q) return true;
+      const blob = ((r.method || "") + " " + (r.url || "") + " " + (r.requestBody || "") + " " + (r.status || "")).toLowerCase();
+      return blob.indexOf(q) !== -1;
+    }).slice().reverse();
+  }
+
+  function groupStats(recs) {
+    const map = new Map();
+    for (let i = 0; i < recs.length; i++) {
+      const r = recs[i];
+      const endpoint = normalizeEndpoint(r.url);
+      const key = (r.method || "GET") + " " + endpoint;
+      if (!map.has(key)) {
+        map.set(key, { key: key, method: r.method, endpoint: endpoint, count: 0, total: 0, max: 0, errors: 0 });
+      }
+      const g = map.get(key);
+      g.count++;
+      g.total += r.duration || 0;
+      g.max = Math.max(g.max, r.duration || 0);
+      if (r.error || r.status >= 400 || !r.status) g.errors++;
+    }
+    return [...map.values()].sort(function (a, b) { return b.count - a.count; });
+  }
+
+  function renderJsonTree(value) {
+    if (value === null) return '<span class="j-null">null</span>';
+    const t = typeof value;
+    if (t === "number") return '<span class="j-num">' + esc(String(value)) + "</span>";
+    if (t === "boolean") return '<span class="j-bool">' + esc(String(value)) + "</span>";
+    if (t === "string") return '<span class="j-str">"' + esc(value) + '"</span>';
+    if (Array.isArray(value)) {
+      if (!value.length) return '<span class="j-punct">[]</span>';
+      const items = value.map(function (v, i) {
+        return '<div class="j-item">' + renderJsonTree(v) + (i < value.length - 1 ? "," : "") + "</div>";
+      }).join("");
+      return '<span class="j-toggle" data-open="1">[-]</span><span class="j-punct">[</span><div class="j-children">' + items + '</div><span class="j-punct">]</span>';
+    }
+    if (t === "object") {
+      const keys = Object.keys(value);
+      if (!keys.length) return '<span class="j-punct">{}</span>';
+      const items = keys.map(function (k, i) {
+        return '<div class="j-item"><span class="j-key">"' + esc(k) + '"</span>: ' + renderJsonTree(value[k]) + (i < keys.length - 1 ? "," : "") + "</div>";
+      }).join("");
+      return '<span class="j-toggle" data-open="1">[-]</span><span class="j-punct">{</span><div class="j-children">' + items + '</div><span class="j-punct">]</span>';
+    }
+    return esc(String(value));
+  }
+
+  function prettyBody(body, truncated) {
+    if (body == null || body === "") return '<div class="empty">（空）</div>';
+    let inner;
+    try {
+      const parsed = JSON.parse(body);
+      inner = renderJsonTree(parsed);
+    } catch (_) {
+      inner = esc(body);
+    }
+    return '<div class="pre" data-json="1">' + inner + (truncated ? '<div class="meta">…已截断（超过 200KB）</div>' : "") + "</div>";
+  }
+
+  function kvTable(entries) {
+    if (!entries || !entries.length) return '<div class="empty" style="padding:4px 0">（无）</div>';
+    return "<table class='kv'>" + entries.map(function (e) {
+      return "<tr><td class='k'>" + esc(e[0]) + "</td><td class='v'>" + esc(e[1]) + "</td></tr>";
+    }).join("") + "</table>";
+  }
+
+  function reasonText(id) {
+    const m = state.mappings.get(id);
+    if (!m || !liveContainers(id).length) return "尚未匹配到页面区域";
+    if (m.reason === "data") {
+      const sample = (m.values || []).slice(0, 3).join("、");
+      return "数据匹配" + (sample ? "（如：" + sample + "）" : "") + " · 置信度高";
+    }
+    if (m.reason === "timing") return "时序关联（响应后约 1.5s 内的 DOM 变化）· 置信度较低";
+    return m.reason || "";
+  }
+
+  function renderDetails(rec) {
+    if (!rec) return '<div class="empty">选择一条请求查看详情</div>';
+    const q = parseQuery(rec.url);
+    const headers = Object.entries(rec.requestHeaders || {});
+    const resHeaders = Object.entries(rec.responseHeaders || {});
+    return (
+      "<h3>" + esc(rec.method) + " · " + esc(String(rec.status || (rec.error ? "失败" : ""))) + " · " + esc(String(rec.duration || 0)) + " ms</h3>" +
+      '<div class="full-url">' + esc(rec.url) + "</div>" +
+      '<div class="reason">' + esc(reasonText(rec.id)) + " · 来源 " + esc(rec.initiator || "") + "</div>" +
+      (rec.error ? '<div class="reason" style="color:#ff7a45">错误：' + esc(rec.error) + "</div>" : "") +
+      '<div class="sec"><div class="sec-h">查询参数</div>' + kvTable(q) + "</div>" +
+      '<div class="sec"><div class="sec-h">请求头</div>' + kvTable(headers) + "</div>" +
+      '<div class="sec"><div class="sec-h">请求体</div>' + prettyBody(rec.requestBody, rec.requestBodyTruncated) + "</div>" +
+      '<div class="sec"><div class="sec-h">响应头</div>' + kvTable(resHeaders) + "</div>" +
+      '<div class="sec"><div class="sec-h">响应体</div>' + prettyBody(rec.responseBody, rec.responseBodyTruncated) + "</div>"
+    );
+  }
+
+  function toCurl(rec) {
+    let cmd = "curl '" + String(rec.url).replace(/'/g, "'\\''") + "'";
+    if (rec.method && rec.method !== "GET") cmd += " -X " + rec.method;
+    const headers = rec.requestHeaders || {};
+    Object.keys(headers).forEach(function (k) {
+      if (/^content-length$/i.test(k)) return;
+      cmd += " -H '" + k.replace(/'/g, "'\\''") + ": " + String(headers[k]).replace(/'/g, "'\\''") + "'";
+    });
+    if (rec.requestBody) cmd += " --data-raw '" + String(rec.requestBody).replace(/'/g, "'\\''") + "'";
+    return cmd;
+  }
+
+  function copyText(text, okMsg) {
+    const done = okMsg || "已复制";
+    const value = text == null ? "" : String(text);
+    try {
+      const ta = document.createElement("textarea");
+      ta.value = value;
+      ta.setAttribute("readonly", "");
+      ta.style.cssText = "position:fixed;top:0;left:0;width:1px;height:1px;opacity:0;";
+      document.documentElement.appendChild(ta);
+      ta.focus();
+      ta.select();
+      ta.setSelectionRange(0, value.length);
+      const ok = document.execCommand("copy");
+      ta.remove();
+      if (ok) {
+        toast(done);
+        return;
+      }
+    } catch (_) {}
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(value).then(
+        function () { toast(done); },
+        function () { toast("复制失败"); }
+      );
+    } else toast("复制失败");
+  }
+
+  function assignParam(obj, key, value) {
+    if (Object.prototype.hasOwnProperty.call(obj, key)) {
+      if (!Array.isArray(obj[key])) obj[key] = [obj[key]];
+      obj[key].push(value);
+    } else obj[key] = value;
+  }
+
+  function formatRequestParams(rec) {
+    const query = {};
+    parseQuery(rec.url).forEach(function (pair) {
+      assignParam(query, pair[0], pair[1]);
+    });
+    let body = rec.requestBody;
+    if (body == null || body === "") body = null;
+    else {
+      const raw = String(body);
+      const trimmed = raw.trim();
+      if ((trimmed.charAt(0) === "{" && trimmed.charAt(trimmed.length - 1) === "}") ||
+          (trimmed.charAt(0) === "[" && trimmed.charAt(trimmed.length - 1) === "]")) {
+        try { body = JSON.parse(trimmed); } catch (_) { body = raw; }
+      } else if (trimmed.indexOf("=") !== -1 && trimmed.indexOf(" ") === -1 && !trimmed.startsWith("[")) {
+        try {
+          const sp = new URLSearchParams(trimmed);
+          const keys = [...sp.keys()];
+          if (keys.length) {
+            const obj = {};
+            sp.forEach(function (v, k) { assignParam(obj, k, v); });
+            body = obj;
+          }
+        } catch (_) {}
+      }
+    }
+    const out = { query: query, body: body };
+    if (rec.requestBodyTruncated) out.bodyTruncated = true;
+    return JSON.stringify(out, null, 2);
+  }
+
+  function formatResponseBody(rec) {
+    const body = rec.responseBody;
+    if (body == null) return "";
+    const raw = String(body);
+    const trimmed = raw.trim();
+    if (!trimmed) return "";
+    try {
+      return JSON.stringify(JSON.parse(trimmed), null, 2);
+    } catch (_) {
+      return raw;
+    }
+  }
+
+  function exportAll() {
+    const blob = new Blob([JSON.stringify(state.records, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "requests-" + new Date().toISOString().replace(/[:.]/g, "-") + ".json";
+    document.documentElement.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+    toast("已导出 " + state.records.length + " 条请求");
+  }
+
+  function panelSkeleton() {
+    return (
+      '<div class="panel-head">' +
+        '<div class="logo">L</div><h1>Locus</h1>' +
+        '<span class="counts" data-role="counts"></span>' +
+        '<button class="icon-btn" data-act="annotate" title="切换区域标注（Alt+Shift+R）">◉</button>' +
+        '<button class="icon-btn" data-act="inspect" title="检查模式：点击页面元素查看关联请求">＋</button>' +
+        '<button class="icon-btn" data-act="close" title="关闭面板">✕</button>' +
+      "</div>" +
+      '<div class="toolbar">' +
+        '<input type="search" placeholder="搜索 URL / 方法 / 正文" data-role="search" />' +
+        '<select data-role="method"><option value="">方法</option><option>GET</option><option>POST</option><option>PUT</option><option>PATCH</option><option>DELETE</option></select>' +
+        '<select data-role="status"><option value="">状态</option><option value="2xx">2xx</option><option value="3xx">3xx</option><option value="4xx">4xx</option><option value="5xx">5xx</option><option value="fail">失败</option></select>' +
+        '<div class="tabs"><button data-view="list" class="on">列表</button><button data-view="stats">统计</button></div>' +
+        '<div class="actions">' +
+          '<button class="btn" data-act="curl" title="把选中请求复制为 cURL">复制 cURL</button>' +
+          '<button class="btn" data-act="export">导出 JSON</button>' +
+          '<button class="btn danger" data-act="clear">清空</button>' +
+        "</div>" +
+      "</div>" +
+      '<div class="body">' +
+        '<div class="list" data-role="list"></div>' +
+        '<div class="stats" data-role="stats" hidden></div>' +
+        '<div class="details" data-role="details"></div>' +
+      "</div>" +
+      '<div class="resize" data-role="resize"></div>'
+    );
+  }
+
+  function bindPanelOnce() {
+    if (state.uiBound) return;
+    if (!isTop) return;
+    const panel = shadow().querySelector(".panel");
+    panel.innerHTML = panelSkeleton();
+    state.uiBound = true;
+
+    const head = panel.querySelector(".panel-head");
+    let dragging = false, sx = 0, sy = 0, sl = 0, st = 0;
+    head.addEventListener("pointerdown", function (e) {
+      if (e.target.closest("button")) return;
+      const rect = panel.getBoundingClientRect();
+      dragging = true;
+      sx = e.clientX; sy = e.clientY; sl = rect.left; st = rect.top;
+      head.setPointerCapture(e.pointerId);
+      e.preventDefault();
+    });
+    head.addEventListener("pointermove", function (e) {
+      if (!dragging) return;
+      let left = sl + (e.clientX - sx);
+      let top = st + (e.clientY - sy);
+      left = Math.max(0, Math.min(left, window.innerWidth - 80));
+      top = Math.max(0, Math.min(top, window.innerHeight - 40));
+      panel.style.left = left + "px";
+      panel.style.top = top + "px";
+      panel.style.right = "auto";
+      panel.style.bottom = "auto";
+    });
+    head.addEventListener("pointerup", function () { dragging = false; });
+
+    const handle = panel.querySelector("[data-role=resize]");
+    let resizing = false, rx = 0, ry = 0, rw = 0, rh = 0;
+    handle.addEventListener("pointerdown", function (e) {
+      const rect = panel.getBoundingClientRect();
+      resizing = true; rx = e.clientX; ry = e.clientY; rw = rect.width; rh = rect.height;
+      handle.setPointerCapture(e.pointerId);
+      e.preventDefault();
+      e.stopPropagation();
+    });
+    handle.addEventListener("pointermove", function (e) {
+      if (!resizing) return;
+      panel.style.width = Math.max(320, rw + (e.clientX - rx)) + "px";
+      panel.style.height = Math.max(240, rh + (e.clientY - ry)) + "px";
+    });
+    handle.addEventListener("pointerup", function () { resizing = false; });
+
+    panel.addEventListener("input", function (e) {
+      const t = e.target;
+      if (t.dataset.role === "search") {
+        state.filters.q = t.value;
+        renderPanel(false);
+      }
+    });
+    panel.addEventListener("change", function (e) {
+      const t = e.target;
+      if (t.dataset.role === "method") state.filters.method = t.value;
+      if (t.dataset.role === "status") state.filters.status = t.value;
+      renderPanel(false);
+    });
+    panel.addEventListener("click", function (e) {
+      const btn = e.target.closest("button");
+      const row = e.target.closest(".row");
+      const srow = e.target.closest(".srow");
+      const toggle = e.target.closest(".j-toggle");
+      if (toggle) {
+        const open = toggle.getAttribute("data-open") === "1";
+        toggle.setAttribute("data-open", open ? "0" : "1");
+        toggle.textContent = open ? "[+]" : "[-]";
+        const box = (function () {
+          let n = toggle.nextElementSibling;
+          while (n && !n.classList.contains("j-children")) n = n.nextElementSibling;
+          return n;
+        })();
+        if (box) box.classList.toggle("closed", open);
+        return;
+      }
+      if (btn) {
+        const act = btn.dataset.act;
+        const view = btn.dataset.view;
+        if (view) {
+          state.view = view;
+          renderPanel(false);
+          return;
+        }
+        if (act === "close") { setPanel(false); return; }
+        if (act === "annotate") { setAnnotate(!state.annotateOn); return; }
+        if (act === "inspect") { setInspect(!state.inspectOn); return; }
+        if (act === "curl") {
+          const rec = state.records.find(function (r) { return r.id === state.selectedId; }) || filteredRecords()[0];
+          if (rec) copyText(toCurl(rec), "已复制 cURL"); else toast("没有可复制的请求");
+          return;
+        }
+        if (act === "export") { exportAll(); return; }
+        if (act === "clear") { clearAll(); return; }
+      }
+      if (row && row.dataset.id) {
+        selectRequest(row.dataset.id, true);
+        return;
+      }
+      if (srow && srow.dataset.endpoint) {
+        state.filters.q = "";
+        state.view = "list";
+        const ep = srow.dataset.endpoint;
+        const method = srow.dataset.method;
+        const first = state.records.find(function (r) {
+          return r.method === method && normalizeEndpoint(r.url) === ep;
+        });
+        if (first) selectRequest(first.id, true);
+        else renderPanel(false);
+      }
+    });
+  }
+
+  function renderPanel(forceOpen) {
+    if (!isTop) return;
+    ensureHost();
+    bindPanelOnce();
+    bindOverlayEvents();
+    const panel = shadow().querySelector(".panel");
+    if (forceOpen) state.panelOpen = true;
+    panel.hidden = !state.panelOpen;
+    if (!state.panelOpen) return;
+
+    const recs = filteredRecords();
+    const counts = shadow().querySelector("[data-role=counts]");
+    const mapped = state.records.filter(function (r) { return liveContainers(r.id).length > 0; }).length;
+    counts.textContent = state.records.length + " 条 · " + mapped + " 已标注";
+
+    const listEl = shadow().querySelector("[data-role=list]");
+    const statsEl = shadow().querySelector("[data-role=stats]");
+    const detailsEl = shadow().querySelector("[data-role=details]");
+    const showStats = state.view === "stats";
+    listEl.hidden = showStats;
+    statsEl.hidden = !showStats;
+    detailsEl.hidden = showStats;
+    shadow().querySelectorAll(".tabs button").forEach(function (b) {
+      b.classList.toggle("on", b.dataset.view === state.view);
+    });
+
+    const search = shadow().querySelector("[data-role=search]");
+    const method = shadow().querySelector("[data-role=method]");
+    const status = shadow().querySelector("[data-role=status]");
+    if (search && search !== shadow().activeElement) search.value = state.filters.q;
+    if (method) method.value = state.filters.method;
+    if (status) status.value = state.filters.status;
+
+    if (!showStats) {
+      if (!recs.length) {
+        listEl.innerHTML = '<div class="empty">暂无请求。打开页面或与页面交互后，fetch / XHR 会显示在这里。</div>';
+      } else {
+        listEl.innerHTML = recs.map(function (r) {
+          const sc = statusClass(r.status, r.error);
+          const on = r.id === state.selectedId ? " on" : "";
+          return '<div class="row' + on + '" data-id="' + esc(r.id) + '" style="--c:' + colorFor(r.id) + '">' +
+            '<span class="method chip ' + esc((r.method || "").toLowerCase()) + '">' + esc(r.method) + "</span>" +
+            '<span class="url" title="' + esc(r.url) + '">' + esc(urlPath(r.url)) + "</span>" +
+            '<span class="st ' + sc + '">' + esc(r.error && !r.status ? "ERR" : String(r.status)) + "</span>" +
+            '<span class="dur">' + esc(String(r.duration || 0)) + "ms</span></div>";
+        }).join("");
+      }
+      const selected = state.records.find(function (r) { return r.id === state.selectedId; }) || recs[0] || null;
+      if (selected && !state.selectedId) state.selectedId = selected.id;
+      detailsEl.innerHTML = renderDetails(selected);
+    } else {
+      const groups = groupStats(state.filters.q || state.filters.method || state.filters.status ? recs : state.records.slice().reverse());
+      if (!groups.length) {
+        statsEl.innerHTML = '<div class="empty">暂无统计数据</div>';
+      } else {
+        statsEl.innerHTML =
+          '<div class="srow shead"><span>方法</span><span>接口</span><span>次数</span><span>平均 / 最大</span><span>错误</span></div>' +
+          groups.map(function (g) {
+            const avg = g.count ? Math.round((g.total / g.count) * 10) / 10 : 0;
+            let path = g.endpoint;
+            try { path = new URL(g.endpoint).pathname || g.endpoint; } catch (_) {}
+            return '<div class="srow" data-endpoint="' + esc(g.endpoint) + '" data-method="' + esc(g.method) + '">' +
+              '<span class="chip ' + esc((g.method || "").toLowerCase()) + '">' + esc(g.method) + "</span>" +
+              '<span class="ep" title="' + esc(g.endpoint) + '">' + esc(path) + "</span>" +
+              "<span>" + g.count + "</span>" +
+              "<span>" + avg + " / " + g.max + "</span>" +
+              "<span>" + g.errors + "</span></div>";
+          }).join("");
+      }
+    }
+  }
+
+  function renderPanelSoft() {
+    if (!isTop || !state.panelOpen) {
+      updateDebug();
+      return;
+    }
+    renderPanel(false);
+  }
+
+  /* -------------------- inspect mode -------------------- */
+
+  function requestsForElement(el) {
+    const found = [];
+    if (!el) return found;
+    for (let i = 0; i < state.records.length; i++) {
+      const rec = state.records[i];
+      const cons = liveContainers(rec.id);
+      for (let j = 0; j < cons.length; j++) {
+        const c = cons[j].el;
+        if (!c) continue;
+        if (c === el || c.contains(el) || el.contains(c)) {
+          found.push({ rec: rec, relation: c === el ? "自身" : c.contains(el) ? "祖先区域" : "子区域", index: i + 1 });
+          break;
+        }
+      }
+    }
+    return found;
+  }
+
+  function pageElementAt(x, y) {
+    const root = state.host && state.host.shadowRoot;
+    const nodes = root ? root.querySelectorAll(".box, .overlays") : [];
+    const saved = [];
+    for (let i = 0; i < nodes.length; i++) {
+      saved.push(nodes[i].style.pointerEvents);
+      nodes[i].style.pointerEvents = "none";
+    }
+    let el = null;
+    try { el = document.elementFromPoint(x, y); } catch (_) { el = null; }
+    for (let i = 0; i < nodes.length; i++) nodes[i].style.pointerEvents = saved[i];
+    if (!el || isOurNode(el)) return null;
+    return el;
+  }
+
+  function onInspectMove(e) {
+    if (!state.inspectOn) return;
+    if (isOurEvent(e) && !boxFromEvent(e)) return;
+    const box = shadow().querySelector(".inspect-box");
+    const el = pageElementAt(e.clientX, e.clientY);
+    if (!el || isOurNode(el)) {
+      box.hidden = true;
+      return;
+    }
+    const rect = el.getBoundingClientRect();
+    box.hidden = false;
+    box.style.top = rect.top + "px";
+    box.style.left = rect.left + "px";
+    box.style.width = rect.width + "px";
+    box.style.height = rect.height + "px";
+  }
+
+  function onInspectClick(e) {
+    if (!state.inspectOn) return;
+    if (isOurEvent(e) && !boxFromEvent(e)) return;
+    const el = pageElementAt(e.clientX, e.clientY);
+    if (!el) return;
+    e.preventDefault();
+    e.stopPropagation();
+    showInspectPop(el, e.clientX, e.clientY);
+  }
+
+  function isOurEvent(e) {
+    const host = state.host;
+    if (!host) return false;
+    if (e.target === host) return true;
+    try {
+      const path = e.composedPath ? e.composedPath() : [];
+      return path.indexOf(host) !== -1;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function showInspectPop(el, x, y) {
+    const pop = shadow().querySelector(".inspect-pop");
+    if (!el || isOurNode(el)) {
+      pop.hidden = true;
+      return;
+    }
+    state.pickedEl = el;
+    const found = requestsForElement(el);
+    const cls = el.className && typeof el.className === "string" ? "." + el.className.trim().split(/\s+/).slice(0, 2).join(".") : "";
+    const label = (el.tagName || "").toLowerCase() + (el.id ? "#" + el.id : "") + cls;
+    let html = "<h4>检查 · " + esc(label) + "</h4>";
+    if (!found.length) html += '<div class="empty">未找到与该元素或其祖先关联的请求</div>';
+    else {
+      html += found.map(function (f) {
+        return '<div class="ir" data-id="' + esc(f.rec.id) + '">#' + f.index + " " + esc(f.rec.method) + " " +
+          esc(pathnameOnly(f.rec.url)) + " · " + esc(f.relation) + "</div>";
+      }).join("");
+    }
+    pop.innerHTML = html;
+    pop.hidden = false;
+    pop.style.left = Math.min(x + 10, window.innerWidth - 300) + "px";
+    pop.style.top = Math.min(y + 10, window.innerHeight - 160) + "px";
+    pop.onclick = function (ev) {
+      const ir = ev.target.closest && ev.target.closest(".ir");
+      if (ir) selectRequest(ir.getAttribute("data-id"), true);
+    };
+  }
+
+  /* -------------------- region context menu -------------------- */
+
+  function recordsByIds(ids) {
+    const out = [];
+    for (let i = 0; i < ids.length; i++) {
+      const rec = state.records.find(function (r) { return r.id === ids[i]; });
+      if (rec) out.push(rec);
+    }
+    return out;
+  }
+
+  function boxFromEvent(e) {
+    const path = e.composedPath ? e.composedPath() : [];
+    for (let i = 0; i < path.length; i++) {
+      const n = path[i];
+      if (n && n.classList && n.classList.contains("box")) return n;
+    }
+    if (e.target && e.target.closest) {
+      const box = e.target.closest(".box");
+      if (box) return box;
+    }
+    return null;
+  }
+
+  function pathHasClass(e, name) {
+    const path = e.composedPath ? e.composedPath() : [];
+    for (let i = 0; i < path.length; i++) {
+      const n = path[i];
+      if (n && n.classList && n.classList.contains(name)) return true;
+    }
+    return false;
+  }
+
+  function eventHitsMenu(e) {
+    const menu = state.host && state.host.shadowRoot && state.host.shadowRoot.querySelector(".ctx");
+    if (!menu || menu.hidden) return false;
+    const path = e.composedPath ? e.composedPath() : [];
+    for (let i = 0; i < path.length; i++) {
+      if (path[i] === menu) return true;
+    }
+    const rect = menu.getBoundingClientRect();
+    return e.clientX >= rect.left && e.clientX <= rect.right && e.clientY >= rect.top && e.clientY <= rect.bottom;
+  }
+
+  function elementUnderMenu(e) {
+    const path = e.composedPath ? e.composedPath() : [];
+    for (let i = 0; i < path.length; i++) {
+      const n = path[i];
+      if (!n || n.nodeType !== 1) continue;
+      if (n === document.documentElement || n === document.body) continue;
+      if (isOurNode(n)) continue;
+      return n;
+    }
+    let stack = [];
+    try { stack = document.elementsFromPoint(e.clientX, e.clientY) || []; } catch (_) { stack = []; }
+    for (let i = 0; i < stack.length; i++) {
+      const n = stack[i];
+      if (!n || isOurNode(n) || n === document.documentElement || n === document.body) continue;
+      return n;
+    }
+    return null;
+  }
+
+  function recordsForPickedContext(e) {
+    if (!state.inspectOn || !state.pickedEl || !state.pickedEl.isConnected) return [];
+    const el = elementUnderMenu(e);
+    const picked = state.pickedEl;
+    let inside = false;
+    try {
+      const rect = picked.getBoundingClientRect();
+      inside = e.clientX >= rect.left && e.clientX <= rect.right && e.clientY >= rect.top && e.clientY <= rect.bottom;
+    } catch (_) {}
+    const related = el && (el === picked || picked.contains(el) || el.contains(picked));
+    if (!inside && !related) return [];
+    let found = el ? requestsForElement(el) : [];
+    if (!found.length) found = requestsForElement(picked);
+    const seen = new Set();
+    const recs = [];
+    for (let i = 0; i < found.length; i++) {
+      if (seen.has(found[i].rec.id)) continue;
+      seen.add(found[i].rec.id);
+      recs.push(found[i].rec);
+    }
+    return recs;
+  }
+
+  function requestMenuLabel(rec) {
+    const idx = state.records.findIndex(function (r) { return r.id === rec.id; });
+    const n = idx >= 0 ? "#" + (idx + 1) + " " : "";
+    return n + (rec.method || "GET") + " " + pathnameOnly(rec.url);
+  }
+
+  function openBoxMenu(box, x, y, e) {
+    if (!state.annotateOn || !box) return false;
+    const ids = (box.getAttribute("data-ids") || "").split(",").filter(Boolean);
+    const recs = recordsByIds(ids);
+    if (!recs.length) return false;
+    if (e) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+    showContextMenu(recs, x, y);
+    return true;
+  }
+
+  function hideCtx(force) {
+    if (!force && state.ctxOpenedAt && Date.now() - state.ctxOpenedAt < 600) return;
+    const ctx = state.host && state.host.shadowRoot && state.host.shadowRoot.querySelector(".ctx");
+    if (ctx) ctx.hidden = true;
+  }
+
+  function showContextMenu(recs, x, y) {
+    if (!recs || !recs.length) return;
+    ensureHost();
+    hideTooltip();
+    const ctx = shadow().querySelector(".ctx");
+    ctx.innerHTML = recs.map(function (rec) {
+      const head = '<div class="ctx-h" title="' + esc(rec.method || "") + " " + esc(rec.url || "") + '">' +
+        esc(requestMenuLabel(rec)) + "</div>";
+      const buttons = [
+        ["url", "复制请求地址"],
+        ["params", "复制请求参数"],
+        ["result", "复制请求结果"]
+      ].map(function (pair) {
+        return '<button type="button" role="menuitem" data-act="' + pair[0] + '" data-id="' + esc(rec.id) + '">' + pair[1] + "</button>";
+      }).join("");
+      return '<div class="ctx-group" data-id="' + esc(rec.id) + '">' + head + buttons + "</div>";
+    }).join("");
+    ctx.hidden = false;
+    state.ctxOpenedAt = Date.now();
+    state.ctxOpenX = x;
+    state.ctxOpenY = y;
+    ctx.style.left = "0px";
+    ctx.style.top = "0px";
+    const rect = ctx.getBoundingClientRect();
+    let left = x;
+    let top = y;
+    if (left + rect.width > window.innerWidth - 8) left = window.innerWidth - rect.width - 8;
+    if (top + rect.height > window.innerHeight - 8) top = window.innerHeight - rect.height - 8;
+    ctx.style.left = Math.max(8, left) + "px";
+    ctx.style.top = Math.max(8, top) + "px";
+  }
+
+  function copyActionMessage(act) {
+    if (act === "url") return "已复制请求地址";
+    if (act === "params") return "已复制请求参数";
+    if (act === "result") return "已复制请求结果";
+    return "已复制";
+  }
+
+  function performContextCopy(act, id) {
+    const rec = state.records.find(function (r) { return r.id === id; });
+    if (!rec) {
+      toast("没有可复制的请求");
+      return;
+    }
+    let text = "";
+    if (act === "url") text = rec.url || "";
+    else if (act === "params") text = formatRequestParams(rec);
+    else if (act === "result") text = formatResponseBody(rec);
+    else return;
+    copyText(text, copyActionMessage(act));
+  }
+
+  function sameGestureAsOpen(e) {
+    if (!state.ctxOpenedAt || Date.now() - state.ctxOpenedAt > 600) return false;
+    if (state.ctxOpenX == null || state.ctxOpenY == null) return false;
+    return Math.abs(e.clientX - state.ctxOpenX) < 6 && Math.abs(e.clientY - state.ctxOpenY) < 6;
+  }
+
+  function onContextMenu(e) {
+    try {
+      if (e.__locusCtxHandled || pathHasClass(e, "ctx") || eventHitsMenu(e) || sameGestureAsOpen(e)) {
+        e.preventDefault();
+        e.stopPropagation();
+        return;
+      }
+      if (pathHasClass(e, "panel") || pathHasClass(e, "inspect-pop") || pathHasClass(e, "tooltip")) {
+        state.ctxOpenedAt = 0;
+        hideCtx(true);
+        e.stopPropagation();
+        return;
+      }
+      const box = state.annotateOn ? boxFromEvent(e) : null;
+      if (box) {
+        const ids = (box.getAttribute("data-ids") || "").split(",").filter(Boolean);
+        const recs = recordsByIds(ids);
+        if (recs.length) {
+          e.preventDefault();
+          e.stopPropagation();
+          e.__locusCtxHandled = true;
+          showContextMenu(recs, e.clientX, e.clientY);
+          return;
+        }
+      }
+      const picked = recordsForPickedContext(e);
+      if (picked.length) {
+        e.preventDefault();
+        e.stopPropagation();
+        e.__locusCtxHandled = true;
+        showContextMenu(picked, e.clientX, e.clientY);
+        return;
+      }
+      state.ctxOpenedAt = 0;
+      hideCtx(true);
+    } catch (_) {}
+  }
+
+  function bindContextMenu() {
+    if (bindContextMenu.done) return;
+    bindContextMenu.done = true;
+    const ctx = shadow().querySelector(".ctx");
+    ctx.addEventListener("click", function (e) {
+      const btn = e.target.closest && e.target.closest("button[data-act]");
+      if (!btn) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const act = btn.getAttribute("data-act");
+      const id = btn.getAttribute("data-id");
+      state.ctxOpenedAt = 0;
+      hideCtx(true);
+      performContextCopy(act, id);
+    });
+    ctx.addEventListener("contextmenu", function (e) {
+      e.preventDefault();
+      e.stopPropagation();
+    });
+    document.addEventListener("pointerdown", function (e) {
+      const menu = state.host && state.host.shadowRoot && state.host.shadowRoot.querySelector(".ctx");
+      if (!menu || menu.hidden) return;
+      if (eventHitsMenu(e)) return;
+      state.ctxOpenedAt = 0;
+      hideCtx(true);
+    }, true);
+    document.addEventListener("keydown", function (e) {
+      if (e.key === "Escape") {
+        state.ctxOpenedAt = 0;
+        hideCtx(true);
+      }
+    }, true);
+    document.addEventListener("pointerup", function (e) {
+      if (e.button !== 2 || e.__locusCtxHandled) return;
+      if (pathHasClass(e, "panel") || pathHasClass(e, "inspect-pop") || pathHasClass(e, "tooltip") || pathHasClass(e, "ctx")) return;
+      const box = state.annotateOn ? boxFromEvent(e) : null;
+      if (box && openBoxMenu(box, e.clientX, e.clientY, e)) {
+        e.__locusCtxHandled = true;
+        return;
+      }
+      const picked = recordsForPickedContext(e);
+      if (!picked.length) return;
+      e.preventDefault();
+      e.stopPropagation();
+      e.__locusCtxHandled = true;
+      showContextMenu(picked, e.clientX, e.clientY);
+    }, true);
+    document.addEventListener("contextmenu", onContextMenu, true);
+  }
+
+  /* -------------------- commands / state -------------------- */
+
+  function setAnnotate(on) {
+    state.annotateOn = !!on;
+    state.ctxOpenedAt = 0;
+    hideCtx(true);
+    ensureHost();
+    bindOverlayEvents();
+    renderOverlays();
+    if (isTop && state.panelOpen) renderPanel(false);
+    syncUi();
+    updateDebug();
+  }
+
+  function setPanel(on) {
+    if (!isTop) return;
+    state.panelOpen = !!on;
+    if (on) {
+      ensureHost();
+      renderPanel(true);
+    } else if (state.host) {
+      shadow().querySelector(".panel").hidden = true;
+    }
+    syncUi();
+    updateDebug();
+  }
+
+  function setInspect(on) {
+    state.inspectOn = !!on;
+    ensureHost();
+    if (!on) {
+      state.pickedEl = null;
+      state.ctxOpenedAt = 0;
+      hideCtx(true);
+      const sh = shadow();
+      sh.querySelector(".inspect-box").hidden = true;
+      sh.querySelector(".inspect-pop").hidden = true;
+    } else if (!state.annotateOn) {
+      setAnnotate(true);
+      return;
+    }
+    syncUi();
+    updateDebug();
+  }
+
+  function syncUi() {
+    try {
+      chrome.runtime.sendMessage({
+        type: "ui-state",
+        patch: { annotateOn: state.annotateOn, panelOpen: state.panelOpen, inspectOn: state.inspectOn }
+      }, function () { void chrome.runtime.lastError; });
+    } catch (_) {}
+  }
+
+  function clearAll() {
+    state.records = [];
+    state.mappings.clear();
+    state.selectedId = null;
+    state.ctxOpenedAt = 0;
+    hideCtx(true);
+    state.matchTimers.forEach(function (timers) { timers.forEach(clearTimeout); });
+    state.matchTimers.clear();
+    state.matchUntil.clear();
+    if (state.annotateOn) renderOverlays();
+    if (isTop) renderPanelSoft();
+    try {
+      chrome.runtime.sendMessage({ type: "popup-command", cmd: "clear-ack" }, function () { void chrome.runtime.lastError; });
+    } catch (_) {}
+    toast("已清空本页记录");
+    updateDebug();
+  }
+
+  function getPublicState() {
+    return {
+      ok: true,
+      annotateOn: state.annotateOn,
+      panelOpen: state.panelOpen,
+      inspectOn: state.inspectOn,
+      count: state.records.length,
+      mapped: state.records.filter(function (r) { return liveContainers(r.id).length > 0; }).length,
+      records: state.records
+    };
+  }
+
+  chrome.runtime.onMessage.addListener(function (message, _sender, sendResponse) {
+    try {
+      if (!message || message.type !== "command") return;
+      const cmd = message.cmd;
+      if (cmd === "set-annotate") setAnnotate(!!message.payload);
+      else if (cmd === "toggle-annotate") setAnnotate(!state.annotateOn);
+      else if (cmd === "set-panel") setPanel(!!message.payload);
+      else if (cmd === "toggle-panel") setPanel(!state.panelOpen);
+      else if (cmd === "set-inspect") setInspect(!!message.payload);
+      else if (cmd === "toggle-inspect") setInspect(!state.inspectOn);
+      else if (cmd === "clear") clearAll();
+      else if (cmd === "get-state") {
+        sendResponse(getPublicState());
+        return true;
+      }
+      sendResponse({ ok: true, annotateOn: state.annotateOn, panelOpen: state.panelOpen, inspectOn: state.inspectOn });
+    } catch (err) {
+      try { sendResponse({ ok: false, error: String(err) }); } catch (_) {}
+    }
+    return false;
+  });
+
+  function updateDebug() {
+    try {
+      if (!isTop) return;
+      const host = ensureHost();
+      const summary = state.records.map(function (r, i) {
+        const cons = liveContainers(r.id);
+        const m = state.mappings.get(r.id);
+        return {
+          i: i + 1,
+          id: r.id,
+          method: r.method,
+          path: pathnameOnly(r.url),
+          status: r.status,
+          regionCount: cons.length,
+          reasons: m ? Array.from(new Set(m.containers.map(function (c) { return c.reason; }))) : []
+        };
+      });
+      host.setAttribute("data-locus-count", String(state.records.length));
+      host.setAttribute("data-locus-annotate", state.annotateOn ? "1" : "0");
+      host.setAttribute("data-locus-panel", state.panelOpen ? "1" : "0");
+      host.setAttribute("data-locus-inspect", state.inspectOn ? "1" : "0");
+      host.setAttribute("data-locus-mapped", String(summary.filter(function (s) { return s.regionCount > 0; }).length));
+      host.setAttribute("data-locus-debug", JSON.stringify(summary));
+    } catch (_) {}
+  }
+
+  function boot() {
+    startObserver();
+    if (document.documentElement) ensureHost();
+    bindWindowSignals();
+    bindContextMenu();
+    updateDebug();
+  }
+
+  if (document.documentElement) boot();
+  else document.addEventListener("DOMContentLoaded", boot, { once: true });
+})();
