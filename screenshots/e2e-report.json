@@ -1,0 +1,171 @@
+{
+  "ok": true,
+  "checks": [
+    {
+      "name": "extension_id",
+      "ok": true,
+      "detail": "jpnfghkmnekbeojjnngemjojffgnaibj"
+    },
+    {
+      "name": "service_worker_present",
+      "ok": true,
+      "detail": "workers=['chrome-extension://jpnfghkmnekbeojjnngemjojffgnaibj/background.js']"
+    },
+    {
+      "name": "captured_at_least_3",
+      "ok": true,
+      "detail": "count=3 debug=[{'i': 1, 'id': '092e2725-ceb7-4853-8555-a0fd8b034d9d', 'method': 'POST', 'path': '/api/users', 'status': 200, 'regionCount': 1, 'reasons': ['data']}, {'i': 2, 'id': 'd73208b2-ed7b-4873-95f6-9baec5497ab1', 'method': 'GET', 'path': '/api/posts/88021', 'status': 200, 'regionCount': 1, 'reasons': ['data']}, {'i': 3, 'id': 'd96c06bc-d439-424d-a7ee-21a76ed43bc9', 'method': 'GET', 'path': '/api/stats', 'status': 200, 'regionCount': 1, 'reasons': ['data']}]"
+    },
+    {
+      "name": "captured_users",
+      "ok": true,
+      "detail": "{'/api/posts/88021', '/api/users', '/api/stats'}"
+    },
+    {
+      "name": "captured_stats",
+      "ok": true,
+      "detail": "{'/api/posts/88021', '/api/users', '/api/stats'}"
+    },
+    {
+      "name": "captured_post",
+      "ok": true,
+      "detail": "{'/api/posts/88021', '/api/users', '/api/stats'}"
+    },
+    {
+      "name": "mapped_at_least_3",
+      "ok": true,
+      "detail": "mapped=3 debug=[{'i': 1, 'id': '092e2725-ceb7-4853-8555-a0fd8b034d9d', 'method': 'POST', 'path': '/api/users', 'status': 200, 'regionCount': 1, 'reasons': ['data']}, {'i': 2, 'id': 'd73208b2-ed7b-4873-95f6-9baec5497ab1', 'method': 'GET', 'path': '/api/posts/88021', 'status': 200, 'regionCount': 1, 'reasons': ['data']}, {'i': 3, 'id': 'd96c06bc-d439-424d-a7ee-21a76ed43bc9', 'method': 'GET', 'path': '/api/stats', 'status': 200, 'regionCount': 1, 'reasons': ['data']}]"
+    },
+    {
+      "name": "users_region",
+      "ok": true,
+      "detail": "[{'i': 1, 'id': '092e2725-ceb7-4853-8555-a0fd8b034d9d', 'method': 'POST', 'path': '/api/users', 'status': 200, 'regionCount': 1, 'reasons': ['data']}]"
+    },
+    {
+      "name": "stats_region",
+      "ok": true,
+      "detail": "[{'i': 3, 'id': 'd96c06bc-d439-424d-a7ee-21a76ed43bc9', 'method': 'GET', 'path': '/api/stats', 'status': 200, 'regionCount': 1, 'reasons': ['data']}]"
+    },
+    {
+      "name": "post_region",
+      "ok": true,
+      "detail": "[{'i': 2, 'id': 'd73208b2-ed7b-4873-95f6-9baec5497ab1', 'method': 'GET', 'path': '/api/posts/88021', 'status': 200, 'regionCount': 1, 'reasons': ['data']}]"
+    },
+    {
+      "name": "users_data_or_timing",
+      "ok": true,
+      "detail": "['data']"
+    },
+    {
+      "name": "stats_data_or_timing",
+      "ok": true,
+      "detail": "['data']"
+    },
+    {
+      "name": "post_data_or_timing",
+      "ok": true,
+      "detail": "['data']"
+    },
+    {
+      "name": "overlay_boxes_visible",
+      "ok": true,
+      "detail": "boxes=3"
+    },
+    {
+      "name": "context_menu_labels",
+      "ok": true,
+      "detail": "#1 POST /api/users\n复制请求地址\n复制请求参数\n复制请求结果"
+    },
+    {
+      "name": "context_menu_users_request",
+      "ok": true,
+      "detail": "#1 POST /api/users\n复制请求地址\n复制请求参数\n复制请求结果"
+    },
+    {
+      "name": "copied_url_toast",
+      "ok": true,
+      "detail": "已复制请求地址"
+    },
+    {
+      "name": "copied_url",
+      "ok": true,
+      "detail": "http://127.0.0.1:8765/api/users?dept=lab&limit=3"
+    },
+    {
+      "name": "copied_params_toast",
+      "ok": true,
+      "detail": "已复制请求参数"
+    },
+    {
+      "name": "copied_params",
+      "ok": true,
+      "detail": "{\n  \"query\": {\n    \"dept\": \"lab\",\n    \"limit\": \"3\"\n  },\n  \"body\": {\n    \"source\": \"demo\",\n    \"include\": \"profile\"\n  }\n}"
+    },
+    {
+      "name": "copied_result_toast",
+      "ok": true,
+      "detail": "已复制请求结果"
+    },
+    {
+      "name": "copied_result",
+      "ok": true,
+      "detail": "{\n  \"users\": [\n    {\n      \"id\": 1001,\n      \"name\": \"林晓舟\",\n      \"email\": \"xiaozhou.lin@example.com\",\n      \"city\": \"杭州\",\n      \"title\": \"资深前端工程师\"\n    },\n    {\n      \"id\": 1002,\n      \"name\": \"村上春树\",\n      \"email\": \"haruki@example.com\",\n      \"city\": \"京都\",\n      \"title\": \"小说家\"\n    },\n    {\n      \"id\": 1003,\n      \"name\": \"Ada Lovelace\",\n      \"email\": \"ada@analytical.engine\",\n      \"city\": \"London\",\n      \"title\": \"数学家\"\n    }\n  ]\n}"
+    },
+    {
+      "name": "panel_open",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "panel_brand_locus",
+      "ok": true,
+      "detail": "Locus"
+    },
+    {
+      "name": "test_page_no_js_error",
+      "ok": true,
+      "detail": "[]"
+    },
+    {
+      "name": "context_menu_outside_hidden",
+      "ok": true,
+      "detail": "visible=False"
+    },
+    {
+      "name": "context_menu_outside_not_prevented",
+      "ok": true,
+      "detail": "defaultPrevented=False"
+    },
+    {
+      "name": "context_menu_hidden_when_annotations_off",
+      "ok": true,
+      "detail": "visible=False"
+    },
+    {
+      "name": "context_menu_inspect_pick",
+      "ok": true,
+      "detail": "#1 POST /api/users\n复制请求地址\n复制请求参数\n复制请求结果"
+    },
+    {
+      "name": "public_page_loaded",
+      "ok": true,
+      "detail": "title='JSONPlaceholder - Free Fake REST API'"
+    },
+    {
+      "name": "public_fetch_captured",
+      "ok": true,
+      "detail": "{'count': 5, 'debug': [{'i': 1, 'id': '9f06552b-0bd4-497d-b6de-a3b5ab4997ef', 'method': 'GET', 'path': '/repos/typicode/json-server', 'status': 200, 'regionCount': 10, 'reasons': ['data']}, {'i': 2, 'id': '85c36089-3aa4-4923-9099-d21c548f6304', 'method': 'POST', 'path': '/cdn-cgi/rum', 'status': 204, 'regionCount': 0, 'reasons': []}, {'i': 3, 'id': 'eee6faf4-28c0-480b-87cc-915984881970', 'method': 'GET', 'path': '/repos/typicode/lowdb', 'status': 200, 'regionCount': 8, 'reasons': ['data']}, {'i': 4, 'id': '3950133a-63f0-433d-81f7-b3799cdfe98a', 'method': 'POST', 'path': '/g/collect', 'status': 0, 'regionCount': 0, 'reasons': []}, {'i': 5, 'id': '9fbec5f5-aa05-49d4-b523-b5d7777815ca', 'method': 'GET', 'path': '/users', 'status': 200, 'regionCount': 1, 'reasons': ['data']}]}"
+    },
+    {
+      "name": "public_users_annotated",
+      "ok": true,
+      "detail": "{'count': 5, 'debug': [{'i': 1, 'id': '9f06552b-0bd4-497d-b6de-a3b5ab4997ef', 'method': 'GET', 'path': '/repos/typicode/json-server', 'status': 200, 'regionCount': 10, 'reasons': ['data']}, {'i': 2, 'id': '85c36089-3aa4-4923-9099-d21c548f6304', 'method': 'POST', 'path': '/cdn-cgi/rum', 'status': 204, 'regionCount': 0, 'reasons': []}, {'i': 3, 'id': 'eee6faf4-28c0-480b-87cc-915984881970', 'method': 'GET', 'path': '/repos/typicode/lowdb', 'status': 200, 'regionCount': 8, 'reasons': ['data']}, {'i': 4, 'id': '3950133a-63f0-433d-81f7-b3799cdfe98a', 'method': 'POST', 'path': '/g/collect', 'status': 0, 'regionCount': 0, 'reasons': []}, {'i': 5, 'id': '9fbec5f5-aa05-49d4-b523-b5d7777815ca', 'method': 'GET', 'path': '/users', 'status': 200, 'regionCount': 1, 'reasons': ['data']}]}"
+    },
+    {
+      "name": "public_page_no_js_error",
+      "ok": true,
+      "detail": "[]"
+    }
+  ],
+  "failures": []
+}

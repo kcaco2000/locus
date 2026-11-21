@@ -1,0 +1,215 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Locus · 演示页</title>
+  <style>
+    :root {
+      --ink: #1b1a16;
+      --paper: #f4efe4;
+      --card: #fffdf8;
+      --line: #d9d0bf;
+      --accent: #c44a16;
+      --teal: #0b6e6b;
+      --muted: #6d6658;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font: 16px/1.55 "Iwanami", "Noto Serif SC", "Songti SC", "Source Han Serif SC", serif;
+      background:
+        radial-gradient(1200px 500px at 10% -10%, #efe4cc 0%, transparent 50%),
+        var(--paper);
+      color: var(--ink);
+    }
+    header {
+      padding: 28px 36px 8px;
+      max-width: 1100px;
+      margin: 0 auto;
+    }
+    header p { color: var(--muted); margin: 6px 0 0; }
+    h1 { font-size: 28px; margin: 0; letter-spacing: .04em; }
+    main {
+      max-width: 1100px;
+      margin: 0 auto;
+      padding: 16px 36px 80px;
+      display: grid;
+      grid-template-columns: 1.3fr .9fr;
+      gap: 20px;
+    }
+    section.card {
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: 16px;
+      padding: 18px 20px 20px;
+      box-shadow: 0 10px 30px rgba(80, 50, 10, .06);
+    }
+    section h2 {
+      margin: 0 0 14px;
+      font-size: 18px;
+      color: var(--teal);
+      letter-spacing: .06em;
+    }
+    #users { display: flex; flex-direction: column; gap: 10px; }
+    .user {
+      display: grid;
+      grid-template-columns: 56px 1fr;
+      gap: 10px;
+      padding: 10px 12px;
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      background: #fff;
+    }
+    .avatar {
+      width: 56px; height: 56px; border-radius: 12px;
+      display: grid; place-items: center;
+      background: #efe4cc; color: var(--accent); font-weight: 700;
+    }
+    .user h3 { margin: 0; font-size: 16px; }
+    .user .title { color: var(--muted); font-size: 13px; }
+    .user .meta { font-size: 13px; margin-top: 2px; }
+    #stats {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+    }
+    .stat {
+      padding: 12px;
+      border-radius: 12px;
+      background: #f7f1e6;
+      border: 1px dashed var(--line);
+    }
+    .stat .label { font-size: 12px; color: var(--muted); }
+    .stat .value { font-size: 22px; font-weight: 700; margin-top: 4px; font-family: ui-sans-serif, system-ui; }
+    #post { grid-column: 1 / -1; }
+    #post .headline { font-size: 20px; margin: 0 0 6px; }
+    #post .byline { color: var(--muted); font-size: 13px; margin-bottom: 8px; }
+    .pending { color: var(--muted); font-style: italic; }
+    footer {
+      max-width: 1100px; margin: 0 auto; padding: 0 36px 40px;
+      color: var(--muted); font-size: 13px;
+    }
+    @media (max-width: 800px) {
+      main { grid-template-columns: 1fr; padding: 16px 20px 60px; }
+      header { padding: 24px 20px 8px; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Locus · 演示页</h1>
+    <p>左侧用户列表由 POST <code>fetch('/api/users?dept=lab&amp;limit=3')</code> 渲染，右侧运营数据由 XHR 请求 <code>/api/stats</code> 填充，底部文章来自 <code>/api/posts/88021</code>。</p>
+  </header>
+  <main>
+    <section class="card" id="users-region">
+      <h2>用户列表</h2>
+      <div id="users"><p class="pending">正在加载用户…</p></div>
+    </section>
+    <section class="card" id="stats-region">
+      <h2>运营数据</h2>
+      <div id="stats"><p class="pending">正在拉取指标…</p></div>
+    </section>
+    <section class="card" id="post-region">
+      <h2>精选文章</h2>
+      <article id="post"><p class="pending">正在获取文章…</p></article>
+    </section>
+  </main>
+  <footer>此页面仅用于验证 Locus 扩展：接口返回的独特字段会出现在对应区域中。</footer>
+  <script>
+    function el(tag, attrs, children) {
+      const node = document.createElement(tag);
+      if (attrs) Object.entries(attrs).forEach(([k, v]) => {
+        if (k === "class") node.className = v;
+        else if (k === "text") node.textContent = v;
+        else node.setAttribute(k, v);
+      });
+      (children || []).forEach((c) => node.appendChild(c));
+      return node;
+    }
+
+    function loadUsers() {
+      return fetch("/api/users?dept=lab&limit=3", {
+        method: "POST",
+        headers: { "Accept": "application/json", "Content-Type": "application/json" },
+        body: JSON.stringify({ source: "demo", include: "profile" })
+      })
+        .then((r) => r.json())
+        .then((data) => {
+          return new Promise((resolve) => {
+            setTimeout(() => {
+              const root = document.getElementById("users");
+              root.innerHTML = "";
+              (data.users || []).forEach((u) => {
+                const initial = (u.name || "?").slice(0, 1);
+                root.appendChild(el("div", { class: "user", "data-user-id": String(u.id) }, [
+                  el("div", { class: "avatar", text: initial }),
+                  el("div", {}, [
+                    el("h3", { text: u.name }),
+                    el("div", { class: "title", text: u.title }),
+                    el("div", { class: "meta", text: u.email + " · " + u.city })
+                  ])
+                ]));
+              });
+              resolve(data);
+            }, 220);
+          });
+        });
+    }
+
+    function loadStats() {
+      return new Promise((resolve, reject) => {
+        const xhr = new XMLHttpRequest();
+        xhr.open("GET", "/api/stats");
+        xhr.setRequestHeader("Accept", "application/json");
+        xhr.setRequestHeader("X-Demo-Token", "demo-stats-token");
+        xhr.onload = function () {
+          try {
+            const data = JSON.parse(xhr.responseText);
+            setTimeout(() => {
+              const root = document.getElementById("stats");
+              root.innerHTML = "";
+              const items = [
+                ["活跃用户", String(data.activeUsers)],
+                ["营收", String(data.revenue)],
+                ["区域", data.region],
+                ["可用性", data.uptimeLabel]
+              ];
+              items.forEach(([label, value]) => {
+                root.appendChild(el("div", { class: "stat" }, [
+                  el("div", { class: "label", text: label }),
+                  el("div", { class: "value", text: String(value) })
+                ]));
+              });
+              resolve(data);
+            }, 180);
+          } catch (err) { reject(err); }
+        };
+        xhr.onerror = () => reject(new Error("stats xhr failed"));
+        xhr.send();
+      });
+    }
+
+    function loadPost() {
+      return fetch("/api/posts/88021")
+        .then((r) => r.json())
+        .then((post) => {
+          return new Promise((resolve) => {
+            setTimeout(() => {
+              const root = document.getElementById("post");
+              root.innerHTML = "";
+              root.appendChild(el("h3", { class: "headline", text: post.headline }));
+              root.appendChild(el("div", { class: "byline", text: "作者：" + post.author + " · 编号 " + post.id }));
+              root.appendChild(el("p", { text: post.summary }));
+              resolve(post);
+            }, 260);
+          });
+        });
+    }
+
+    window.__demoReady = Promise.all([loadUsers(), loadStats(), loadPost()])
+      .then(() => { window.__demoLoaded = true; })
+      .catch((err) => { window.__demoError = String(err); console.error(err); });
+  </script>
+</body>
+</html>

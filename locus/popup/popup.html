@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Locus</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <header>
+    <div class="logo">L</div>
+    <div>
+      <h1>Locus</h1>
+      <p class="sub">捕获接口并标注页面对应区域</p>
+    </div>
+  </header>
+  <p id="page-hint" class="hint"></p>
+  <div class="stats" id="stats">—</div>
+  <label class="switch">
+    <input type="checkbox" id="annotate" />
+    <span>区域标注</span>
+    <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>R</kbd>
+  </label>
+  <label class="switch">
+    <input type="checkbox" id="panel" />
+    <span>请求面板</span>
+    <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>P</kbd>
+  </label>
+  <label class="switch">
+    <input type="checkbox" id="inspect" />
+    <span>检查模式</span>
+    <em>点击页面元素查看关联请求</em>
+  </label>
+  <div class="actions">
+    <button type="button" id="clear">清空本页记录</button>
+  </div>
+  <script src="popup.js"></script>
+</body>
+</html>

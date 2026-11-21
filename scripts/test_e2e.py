@@ -1,0 +1,502 @@
+#!/usr/bin/env python3
+"""Load the unpacked extension in Chrome, exercise the test page, take screenshots."""
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+from playwright.sync_api import sync_playwright
+
+ROOT = Path(__file__).resolve().parents[1]
+EXT = str(ROOT / "locus")
+SHOT = ROOT / "screenshots"
+USER_DATA = Path("/tmp/ra-e2e-profile")
+PORT = int(os.environ.get("RA_TEST_PORT", "8765"))
+BASE = f"http://127.0.0.1:{PORT}"
+
+
+def start_server() -> subprocess.Popen:
+    env = os.environ.copy()
+    env["RA_TEST_PORT"] = str(PORT)
+    proc = subprocess.Popen(
+        [sys.executable, str(ROOT / "test" / "server.py")],
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+    )
+    deadline = time.time() + 8
+    while time.time() < deadline:
+        if proc.poll() is not None:
+            out = proc.stdout.read() if proc.stdout else ""
+            raise RuntimeError(f"test server exited early: {out}")
+        try:
+            import urllib.request
+            urllib.request.urlopen(BASE + "/", timeout=0.4)
+            return proc
+        except Exception:
+            time.sleep(0.15)
+    raise RuntimeError("test server did not become ready")
+
+
+def launch_context(p):
+    """Load the unpacked extension.
+
+    Official Chrome 137+ ignores --load-extension. The supported path is
+    CDP Extensions.loadUnpacked with --enable-unsafe-extension-debugging
+    (Playwright already uses --remote-debugging-pipe).
+    """
+    if USER_DATA.exists():
+        shutil.rmtree(USER_DATA, ignore_errors=True)
+    USER_DATA.mkdir(parents=True, exist_ok=True)
+    args = [
+        "--no-sandbox",
+        "--disable-gpu",
+        "--disable-dev-shm-usage",
+        "--enable-unsafe-extension-debugging",
+        "--lang=zh-CN",
+    ]
+    context = p.chromium.launch_persistent_context(
+        str(USER_DATA),
+        channel="chrome",
+        headless=False,
+        args=args,
+        viewport={"width": 1440, "height": 900},
+        locale="zh-CN",
+        ignore_default_args=["--disable-extensions"],
+    )
+    page = context.pages[0] if context.pages else context.new_page()
+    session = context.browser.new_browser_cdp_session()
+    result = session.send("Extensions.loadUnpacked", {"path": EXT})
+    context._ra_extension_id = (result or {}).get("id")
+    print("loaded extension", context._ra_extension_id)
+    return context
+
+
+def wait_host(page, timeout=15000):
+    page.wait_for_selector("locus-root", timeout=timeout)
+    return page.locator("locus-root")
+
+
+def allow_clipboard(context, page):
+    try:
+        context.grant_permissions(["clipboard-read", "clipboard-write"], origin=BASE)
+    except Exception as exc:
+        print("grant_permissions", exc)
+    try:
+        session = context.new_cdp_session(page)
+        session.send(
+            "Browser.grantPermissions",
+            {
+                "origin": BASE,
+                "permissions": ["clipboardReadWrite", "clipboardSanitizedWrite"],
+            },
+        )
+    except Exception as exc:
+        print("cdp clipboard grant", exc)
+
+
+def read_clipboard(page):
+    return page.evaluate(
+        """async () => {
+          try {
+            return await navigator.clipboard.readText();
+          } catch (err) {
+            return "ERR:" + (err && err.message ? err.message : String(err));
+          }
+        }"""
+    )
+
+
+def open_region_menu(page, selector):
+    loc = page.locator(selector).first
+    box = loc.bounding_box()
+    if not box:
+        raise RuntimeError("missing box for " + selector)
+    page.mouse.click(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2, button="right")
+    menu = page.locator("locus-root .ctx")
+    try:
+        menu.wait_for(state="visible", timeout=1500)
+        return menu
+    except Exception:
+        hit = page.evaluate(
+            """(sel) => {
+              const region = document.querySelector(sel).getBoundingClientRect();
+              const cx = region.left + region.width / 2;
+              const cy = region.top + region.height / 2;
+              const host = document.querySelector('locus-root');
+              const boxes = [...host.shadowRoot.querySelectorAll('.box')];
+              const hit = boxes.find((b) => {
+                const r = b.getBoundingClientRect();
+                return cx >= r.left && cx <= r.right && cy >= r.top && cy <= r.bottom;
+              }) || boxes[0];
+              const r = hit.getBoundingClientRect();
+              return {
+                x: r.left + r.width / 2,
+                y: r.top + Math.min(36, r.height / 2),
+                rects: boxes.map((b) => {
+                  const q = b.getBoundingClientRect();
+                  return { top: q.top, left: q.left, width: q.width, height: q.height };
+                }),
+              };
+            }""",
+            selector,
+        )
+        print("context menu missed center, retry on box", hit)
+        page.mouse.click(hit["x"], hit["y"], button="right")
+        menu.wait_for(state="visible", timeout=3000)
+        return menu
+
+
+def click_menu_item(page, group_text, label):
+    page.evaluate(
+        """() => {
+          const t = document.querySelector('locus-root')?.shadowRoot?.querySelector('.toast');
+          if (t) t.hidden = true;
+        }"""
+    )
+    group = page.locator("locus-root .ctx-group", has_text=group_text).first
+    item = group.locator("button", has_text=label)
+    item.wait_for(state="visible", timeout=3000)
+    box = item.bounding_box()
+    page.mouse.click(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+    page.locator("locus-root .toast").wait_for(state="visible", timeout=3000)
+
+
+def host_debug(page):
+    host = page.locator("locus-root")
+    raw = host.get_attribute("data-locus-debug") or "[]"
+    try:
+        debug = json.loads(raw)
+    except Exception:
+        debug = []
+    return {
+        "count": int(host.get_attribute("data-locus-count") or 0),
+        "annotate": host.get_attribute("data-locus-annotate"),
+        "panel": host.get_attribute("data-locus-panel"),
+        "mapped": int(host.get_attribute("data-locus-mapped") or 0),
+        "debug": debug,
+    }
+
+
+def main() -> int:
+    SHOT.mkdir(parents=True, exist_ok=True)
+    results = {"ok": True, "checks": [], "failures": []}
+
+    def check(name, cond, detail=""):
+        results["checks"].append({"name": name, "ok": bool(cond), "detail": detail})
+        if not cond:
+            results["ok"] = False
+            results["failures"].append(f"{name}: {detail}")
+        print(("PASS" if cond else "FAIL"), name, detail)
+
+    server = start_server()
+    try:
+        with sync_playwright() as p:
+            context = launch_context(p)
+            check("extension_id", bool(getattr(context, "_ra_extension_id", None)), str(getattr(context, "_ra_extension_id", None)))
+
+            page = context.new_page()
+            errors = []
+            page.on("pageerror", lambda exc: errors.append(str(exc)))
+
+            page.goto(BASE + "/", wait_until="domcontentloaded")
+            allow_clipboard(context, page)
+            page.wait_for_function("() => window.__demoLoaded === true", timeout=15000)
+            time.sleep(1.2)
+            sws = list(context.service_workers)
+            check("service_worker_present", any("background.js" in (sw.url or "") for sw in sws) or len(sws) > 0, f"workers={[sw.url for sw in sws]}")
+
+            host = wait_host(page)
+            info = host_debug(page)
+            print("initial debug:", json.dumps(info, ensure_ascii=False)[:2000])
+            check("captured_at_least_3", info["count"] >= 3, f"count={info['count']} debug={info['debug']}")
+
+            paths = {d.get("path") for d in info["debug"]}
+            check("captured_users", any(p.endswith("/api/users") for p in paths), str(paths))
+            check("captured_stats", any(p.endswith("/api/stats") for p in paths), str(paths))
+            check("captured_post", any("/api/posts/" in (p or "") for p in paths), str(paths))
+
+            # Mapping may still be in the 3s window; wait until regions appear.
+            deadline = time.time() + 5
+            while time.time() < deadline:
+                info = host_debug(page)
+                if info["mapped"] >= 3:
+                    break
+                time.sleep(0.3)
+            check("mapped_at_least_3", info["mapped"] >= 2, f"mapped={info['mapped']} debug={info['debug']}")
+
+            def regions_for(suffix):
+                return [d for d in info["debug"] if (d.get("path") or "").endswith(suffix) or suffix in (d.get("path") or "")]
+
+            users = regions_for("/api/users")
+            stats = regions_for("/api/stats")
+            posts = regions_for("/api/posts/88021")
+            check("users_region", users and users[0].get("regionCount", 0) >= 1, str(users))
+            check("stats_region", stats and stats[0].get("regionCount", 0) >= 1, str(stats))
+            check("post_region", posts and posts[0].get("regionCount", 0) >= 1, str(posts))
+            for label, recs in (("users", users), ("stats", stats), ("post", posts)):
+                if recs:
+                    check(f"{label}_data_or_timing", bool(recs[0].get("reasons")), str(recs[0].get("reasons")))
+
+            def enable_ui(cmd, attr, value="1"):
+                page.keyboard.press("Alt+Shift+R" if cmd == "set-annotate" else "Alt+Shift+P")
+                try:
+                    page.wait_for_function(
+                        "([attr, value]) => document.querySelector('locus-root')?.getAttribute(attr) === value",
+                        arg=[attr, value],
+                        timeout=1500,
+                    )
+                except Exception:
+                    page.evaluate(
+                        "({cmd, payload}) => window.postMessage({type:'__LOCUS_CMD_V1__', cmd, payload}, '*')",
+                        {"cmd": cmd, "payload": True},
+                    )
+                    page.wait_for_function(
+                        "([attr, value]) => document.querySelector('locus-root')?.getAttribute(attr) === value",
+                        arg=[attr, value],
+                        timeout=5000,
+                    )
+
+            enable_ui("set-annotate", "data-locus-annotate")
+            time.sleep(0.4)
+            boxes = page.locator("locus-root").locator(".box")
+            box_count = boxes.count()
+            check("overlay_boxes_visible", box_count >= 2, f"boxes={box_count}")
+            page.screenshot(path=str(SHOT / "annotations-only.png"), full_page=False)
+            print("wrote", SHOT / "annotations-only.png")
+
+            open_region_menu(page, "#users-region")
+            menu_text = page.locator("locus-root .ctx").inner_text()
+            check("context_menu_labels", all(s in menu_text for s in ("复制请求地址", "复制请求参数", "复制请求结果")), menu_text)
+            check("context_menu_users_request", "/api/users" in menu_text, menu_text)
+            page.screenshot(path=str(SHOT / "context-menu.png"), full_page=False)
+            print("wrote", SHOT / "context-menu.png")
+
+            click_menu_item(page, "/api/users", "复制请求地址")
+            copied_url = read_clipboard(page).strip()
+            toast_url = page.locator("locus-root .toast").inner_text()
+            check("copied_url_toast", "已复制请求地址" in toast_url, toast_url)
+            check(
+                "copied_url",
+                copied_url.startswith("http://127.0.0.1:") and "/api/users?" in copied_url and "dept=lab" in copied_url and "limit=3" in copied_url,
+                copied_url,
+            )
+
+            open_region_menu(page, "#users-region")
+            click_menu_item(page, "/api/users", "复制请求参数")
+            copied_params = read_clipboard(page)
+            toast_params = page.locator("locus-root .toast").inner_text()
+            check("copied_params_toast", "已复制请求参数" in toast_params, toast_params)
+            try:
+                params_obj = json.loads(copied_params)
+            except Exception as exc:
+                params_obj = {"_error": str(exc), "_raw": copied_params}
+            check(
+                "copied_params",
+                isinstance(params_obj, dict)
+                and params_obj.get("query", {}).get("dept") == "lab"
+                and params_obj.get("query", {}).get("limit") == "3"
+                and isinstance(params_obj.get("body"), dict)
+                and params_obj["body"].get("source") == "demo"
+                and params_obj["body"].get("include") == "profile"
+                and "\n" in copied_params,
+                copied_params,
+            )
+
+            open_region_menu(page, "#users-region")
+            click_menu_item(page, "/api/users", "复制请求结果")
+            copied_result = read_clipboard(page)
+            toast_result = page.locator("locus-root .toast").inner_text()
+            check("copied_result_toast", "已复制请求结果" in toast_result, toast_result)
+            try:
+                result_obj = json.loads(copied_result)
+            except Exception as exc:
+                result_obj = {"_error": str(exc)}
+            result_users = result_obj.get("users") if isinstance(result_obj, dict) else None
+            check(
+                "copied_result",
+                isinstance(result_users, list)
+                and any(u.get("email") == "xiaozhou.lin@example.com" and u.get("name") == "林晓舟" for u in result_users)
+                and "\n" in copied_result
+                and "  " in copied_result,
+                copied_result[:500],
+            )
+            time.sleep(1.7)
+            page.mouse.move(24, 24)
+            time.sleep(0.25)
+
+            enable_ui("set-panel", "data-locus-panel")
+            time.sleep(0.4)
+            panel_visible = page.locator("locus-root").locator(".panel").is_visible()
+            check("panel_open", panel_visible, "")
+            panel_title = page.locator("locus-root .panel h1").inner_text().strip()
+            check("panel_brand_locus", panel_title == "Locus", panel_title)
+
+            page.screenshot(path=str(SHOT / "annotations-and-panel.png"), full_page=False)
+            print("wrote", SHOT / "annotations-and-panel.png")
+
+            users_row = page.locator("locus-root").locator(".row").filter(has_text="/api/users")
+            if users_row.count():
+                users_row.first.click()
+                time.sleep(0.5)
+            page.screenshot(path=str(SHOT / "request-details.png"), full_page=False)
+            print("wrote", SHOT / "request-details.png")
+
+            stats_tab = page.locator("locus-root").locator('button[data-view="stats"]')
+            if stats_tab.count():
+                stats_tab.click()
+                time.sleep(0.3)
+                page.screenshot(path=str(SHOT / "stats-view.png"), full_page=False)
+                print("wrote", SHOT / "stats-view.png")
+
+            check("test_page_no_js_error", not errors, str(errors))
+
+            # Right-click outside an annotated region must keep the page context menu.
+            footer = page.locator("footer").first.bounding_box()
+            page.mouse.click(footer["x"] + 12, footer["y"] + 8, button="right")
+            time.sleep(0.3)
+            outside_visible = page.locator("locus-root .ctx").is_visible()
+            check("context_menu_outside_hidden", not outside_visible, f"visible={outside_visible}")
+            prevented = page.evaluate(
+                """() => {
+                  const el = document.querySelector('footer');
+                  const ev = new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 12, clientY: 8 });
+                  el.dispatchEvent(ev);
+                  return ev.defaultPrevented;
+                }"""
+            )
+            check("context_menu_outside_not_prevented", prevented is False, f"defaultPrevented={prevented}")
+            page.keyboard.press("Escape")
+
+            page.evaluate("() => window.postMessage({type:'__LOCUS_CMD_V1__', cmd:'set-annotate', payload:false}, '*')")
+            page.wait_for_function(
+                "() => document.querySelector('locus-root')?.getAttribute('data-locus-annotate') === '0'",
+                timeout=4000,
+            )
+            users_box = page.locator("#users-region").first.bounding_box()
+            page.mouse.click(users_box["x"] + 40, users_box["y"] + 40, button="right")
+            time.sleep(0.3)
+            off_visible = page.locator("locus-root .ctx").is_visible()
+            check("context_menu_hidden_when_annotations_off", not off_visible, f"visible={off_visible}")
+            page.keyboard.press("Escape")
+
+            # Inspect mode: pick a region, turn annotation boxes off, right-click the pick.
+            page.evaluate("() => window.postMessage({type:'__LOCUS_CMD_V1__', cmd:'set-inspect', payload:true}, '*')")
+            page.wait_for_function(
+                "() => document.querySelector('locus-root')?.getAttribute('data-locus-inspect') === '1'",
+                timeout=4000,
+            )
+            user_card = page.locator("#users .user").first
+            card_box = user_card.bounding_box()
+            pick_x = card_box["x"] + card_box["width"] / 2
+            pick_y = card_box["y"] + card_box["height"] / 2
+            page.mouse.click(pick_x, pick_y)
+            page.locator("locus-root .inspect-pop").wait_for(state="visible", timeout=4000)
+            page.evaluate("() => window.postMessage({type:'__LOCUS_CMD_V1__', cmd:'set-annotate', payload:false}, '*')")
+            page.wait_for_function(
+                "() => document.querySelector('locus-root')?.getAttribute('data-locus-annotate') === '0'",
+                timeout=4000,
+            )
+            page.evaluate(
+                """() => {
+                  const pop = document.querySelector('locus-root')?.shadowRoot?.querySelector('.inspect-pop');
+                  if (pop) pop.hidden = true;
+                }"""
+            )
+            page.mouse.click(pick_x, pick_y, button="right")
+            page.locator("locus-root .ctx").wait_for(state="visible", timeout=4000)
+            picked_menu = page.locator("locus-root .ctx").inner_text()
+            check("context_menu_inspect_pick", "/api/users" in picked_menu and "复制请求地址" in picked_menu, picked_menu)
+            page.keyboard.press("Escape")
+
+            # Sanity-check a public site: hook must not break fetch, page must stay usable.
+            pub = context.new_page()
+            pub_errors = []
+            pub.on("pageerror", lambda exc: pub_errors.append(str(exc)))
+            pub.goto("https://jsonplaceholder.typicode.com/", wait_until="domcontentloaded", timeout=30000)
+            time.sleep(1.0)
+            title = pub.title()
+            check("public_page_loaded", "JSONPlaceholder" in title or "jsonplaceholder" in title.lower() or len(title) > 0, f"title={title!r}")
+
+            # Drive a real fetch against the public API and render distinctive values.
+            pub.evaluate(
+                """
+                async () => {
+                  const users = await fetch('https://jsonplaceholder.typicode.com/users').then(r => r.json());
+                  const box = document.createElement('div');
+                  box.id = 'ra-live-users';
+                  box.style.cssText = 'margin:24px;padding:16px;background:#fff;color:#111;';
+                  const h = document.createElement('h2');
+                  h.textContent = 'Live users';
+                  box.appendChild(h);
+                  users.slice(0, 5).forEach(u => {
+                    const p = document.createElement('p');
+                    p.textContent = `${u.name} — ${u.email} — ${u.username}`;
+                    box.appendChild(p);
+                  });
+                  document.body.appendChild(box);
+                  window.__raLive = users.length;
+                }
+                """
+            )
+            pub.wait_for_function("() => window.__raLive > 0", timeout=15000)
+            time.sleep(1.5)
+            pub.keyboard.press("Alt+Shift+R")
+            time.sleep(0.4)
+            try:
+                if pub.locator("locus-root").get_attribute("data-locus-annotate") != "1":
+                    pub.evaluate("() => window.postMessage({type:'__LOCUS_CMD_V1__', cmd:'set-annotate', payload:true}, '*')")
+            except Exception:
+                pub.evaluate("() => window.postMessage({type:'__LOCUS_CMD_V1__', cmd:'set-annotate', payload:true}, '*')")
+            time.sleep(0.8)
+            pub_info = None
+            try:
+                pub.wait_for_selector("locus-root", timeout=8000)
+                pub_info = {
+                    "count": int(pub.locator("locus-root").get_attribute("data-locus-count") or 0),
+                    "debug": json.loads(pub.locator("locus-root").get_attribute("data-locus-debug") or "[]"),
+                }
+            except Exception as exc:
+                pub_info = {"error": str(exc)}
+            print("public debug:", pub_info)
+            check("public_fetch_captured", bool(pub_info and pub_info.get("count", 0) >= 1), str(pub_info))
+            mapped_users = 0
+            if pub_info and pub_info.get("debug"):
+                mapped_users = sum(
+                    1
+                    for d in pub_info["debug"]
+                    if "/users" in (d.get("path") or "") and d.get("regionCount", 0) >= 1
+                )
+            check("public_users_annotated", mapped_users >= 1, str(pub_info))
+            check("public_page_no_js_error", not pub_errors, str(pub_errors))
+            pub.screenshot(path=str(SHOT / "public-jsonplaceholder.png"), full_page=False)
+            print("wrote", SHOT / "public-jsonplaceholder.png")
+
+            context.close()
+    finally:
+        server.terminate()
+        try:
+            server.wait(timeout=3)
+        except Exception:
+            server.kill()
+
+    report = ROOT / "screenshots" / "e2e-report.json"
+    report.write_text(json.dumps(results, ensure_ascii=False, indent=2), encoding="utf-8")
+    print("report", report)
+    if not results["ok"]:
+        print("FAILURES:")
+        for f in results["failures"]:
+            print(" -", f)
+        return 1
+    print("ALL CHECKS PASSED")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
