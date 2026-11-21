@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Locus · 区域评测</title>
+  <style>
+    :root { --ink:#1b1a16; --paper:#f4efe4; --card:#fffdf8; --line:#d9d0bf; --muted:#6d6658; --teal:#0b6e6b; }
+    * { box-sizing: border-box; }
+    body { margin:0; font:15px/1.5 "Noto Sans SC","PingFang SC",sans-serif; background:var(--paper); color:var(--ink); }
+    header, main, footer { max-width:1100px; margin:0 auto; padding:16px 28px; }
+    h1 { font-size:22px; margin:0; }
+    h2 { margin:0 0 10px; font-size:16px; color:var(--teal); }
+    .grid { display:grid; grid-template-columns:1.2fr .8fr; gap:16px; }
+    section, aside { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:14px 16px; margin-bottom:16px; }
+    table { width:100%; border-collapse:collapse; font-size:13px; }
+    th, td { border-bottom:1px solid var(--line); text-align:left; padding:6px 4px; }
+    .user, .cardish { border:1px solid var(--line); border-radius:10px; padding:8px 10px; margin-bottom:8px; background:#fff; }
+    .stats { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+    .stat { background:#f7f1e6; border-radius:10px; padding:8px; }
+    .stat b { display:block; font-size:20px; }
+    .nav a { margin-right:10px; }
+    .muted { color:var(--muted); font-size:12px; }
+    #eval-banner { background:#efe4cc; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Locus · 区域评测</h1>
+    <p class="muted">列表、表格、计数器、多响应共享值、格式化数字、延迟渲染，以及故意放进页面的干扰文本。</p>
+  </header>
+  <main>
+    <div class="grid">
+      <section id="eval-users">
+        <h2>用户列表</h2>
+        <div id="eval-user-list"><p class="muted">加载中…</p></div>
+      </section>
+      <section id="eval-stats">
+        <h2>指标</h2>
+        <div class="stats" id="eval-stat-grid"><p class="muted">加载中…</p></div>
+      </section>
+    </div>
+    <section id="eval-orders">
+      <h2>订单表</h2>
+      <table id="eval-order-table"><tbody><tr><td class="muted">加载中…</td></tr></tbody></table>
+    </section>
+    <div class="grid">
+      <section id="eval-repo">
+        <h2>仓库卡片</h2>
+        <div id="eval-repo-body"><p class="muted">加载中…</p></div>
+      </section>
+      <div>
+        <section id="eval-profile">
+          <h2>资料</h2>
+          <div id="eval-profile-body"><p class="muted">加载中…</p></div>
+        </section>
+        <section id="eval-banner">
+          <h2>公告</h2>
+          <div id="eval-banner-body"><p class="muted">加载中…</p></div>
+        </section>
+      </div>
+    </div>
+    <section id="eval-late">
+      <h2>延迟块</h2>
+      <div id="eval-late-body"><p class="muted">稍后出现…</p></div>
+    </section>
+    <aside id="decoy-nav" class="nav">
+      <h2>导航（干扰）</h2>
+      <a href="#js">JavaScript</a>
+      <a href="#js2">JavaScript</a>
+      <a href="#repo">json-server</a>
+      <a href="#repo2">json-server</a>
+    </aside>
+    <aside id="decoy-side">
+      <h2>侧栏（干扰）</h2>
+      <p>id: 1</p>
+      <p>id: 2</p>
+      <p>id: 3</p>
+      <p>status</p>
+      <p>ok</p>
+      <p id="decoy-city">杭州</p>
+      <p>JavaScript</p>
+    </aside>
+    <aside id="decoy-quote">
+      <h2>摘录（干扰）</h2>
+      <p>文档里随处都能看到 json-server 和 JavaScript，但这不是接口返回的那句描述。</p>
+    </aside>
+  </main>
+  <footer class="muted">评测页。干扰区不应被标成某个接口的区域。</footer>
+  <script src="score.js"></script>
+  <script>
+    function node(tag, attrs, kids) {
+      const n = document.createElement(tag);
+      if (attrs) Object.keys(attrs).forEach(function (k) {
+        if (k === "text") n.textContent = attrs[k];
+        else if (k === "class") n.className = attrs[k];
+        else n.setAttribute(k, attrs[k]);
+      });
+      (kids || []).forEach(function (c) { n.appendChild(c); });
+      return n;
+    }
+    function load(url) { return fetch(url).then(function (r) { return r.json(); }); }
+
+    window.__locusExpect = [
+      { path: "/api/eval/users", selector: "#eval-users" },
+      { path: "/api/eval/orders", selector: "#eval-orders" },
+      { path: "/api/eval/metrics", selector: "#eval-stats" },
+      { path: "/api/eval/repo", selector: "#eval-repo" },
+      { path: "/api/eval/profile", selector: "#eval-profile" },
+      { path: "/api/eval/banner", selector: "#eval-banner" },
+      { path: "/api/eval/late", selector: "#eval-late" }
+    ];
+
+    const usersP = load("/api/eval/users").then(function (data) {
+      const root = document.getElementById("eval-user-list");
+      root.innerHTML = "";
+      (data.users || []).forEach(function (u) {
+        root.appendChild(node("div", { class: "user" }, [
+          node("strong", { text: u.name }),
+          node("div", { text: u.email }),
+          node("div", { class: "muted", text: u.city + " · id " + u.id })
+        ]));
+      });
+    });
+
+    const ordersP = load("/api/eval/orders").then(function (data) {
+      const tb = document.querySelector("#eval-order-table tbody");
+      tb.innerHTML = "";
+      tb.appendChild(node("tr", {}, [
+        node("th", { text: "SKU" }), node("th", { text: "金额" }), node("th", { text: "状态" })
+      ]));
+      (data.orders || []).forEach(function (o) {
+        tb.appendChild(node("tr", {}, [
+          node("td", { text: o.sku }),
+          node("td", { text: Number(o.total).toLocaleString("en-US") }),
+          node("td", { text: o.status })
+        ]));
+      });
+    });
+
+    const metricsP = load("/api/eval/metrics").then(function (data) {
+      const d = data.data || {};
+      const grid = document.getElementById("eval-stat-grid");
+      const wan = Math.round((d.revenue / 10000) * 10) / 10;
+      const when = new Date(d.updatedAt).toISOString().slice(0, 10);
+      const items = [
+        ["活跃", Number(d.activeUsers).toLocaleString("en-US")],
+        ["营收", String(wan) + "万"],
+        ["转化", String(Math.round(d.ratio * 1000) / 10) + "%"],
+        ["队列", (Math.round((d.queue / 1000) * 10) / 10) + "k"],
+        ["更新", when]
+      ];
+      grid.innerHTML = "";
+      items.forEach(function (pair) {
+        grid.appendChild(node("div", { class: "stat" }, [
+          node("span", { class: "muted", text: pair[0] }),
+          node("b", { text: pair[1] })
+        ]));
+      });
+    });
+
+    const repoP = load("/api/eval/repo").then(function (repo) {
+      const stars = Math.round((repo.stars / 1000) * 10) / 10;
+      document.getElementById("eval-repo-body").innerHTML = "";
+      document.getElementById("eval-repo-body").appendChild(node("div", { class: "cardish" }, [
+        node("strong", { text: repo.name }),
+        node("div", { text: repo.description }),
+        node("div", { class: "muted", text: repo.language + " · " + stars + "k" })
+      ]));
+    });
+
+    const profileP = load("/api/eval/profile").then(function (p) {
+      const root = document.getElementById("eval-profile-body");
+      root.innerHTML = "";
+      root.appendChild(node("div", { text: p.owner }));
+      root.appendChild(node("div", { class: "muted", text: p.region }));
+    });
+
+    const bannerP = load("/api/eval/banner").then(function (b) {
+      const root = document.getElementById("eval-banner-body");
+      root.innerHTML = "";
+      root.appendChild(node("strong", { text: b.note }));
+      root.appendChild(node("div", { text: b.headline }));
+    });
+
+    const lateP = load("/api/eval/late").then(function (payload) {
+      return new Promise(function (resolve) {
+        setTimeout(function () {
+          const root = document.getElementById("eval-late-body");
+          root.innerHTML = "";
+          root.appendChild(node("div", { text: payload.label }));
+          root.appendChild(node("code", { text: payload.token }));
+          resolve(payload);
+        }, 900);
+      });
+    });
+
+    Promise.all([usersP, ordersP, metricsP, repoP, profileP, bannerP, lateP])
+      .then(function () { window.__evalLoaded = true; })
+      .catch(function (err) { window.__evalError = String(err); console.error(err); });
+  </script>
+</body>
+</html>

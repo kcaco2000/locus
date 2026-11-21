@@ -48,6 +48,43 @@ POST = {
     "summary": "把一次响应里的独特字段回写到页面区块，用于验证区域标注。",
 }
 
+EVAL_USERS = {
+    "users": [
+        {"id": 1, "name": "沈知夏", "email": "zhixia.shen@probe.test", "city": "杭州"},
+        {"id": 2, "name": "周晚宁", "email": "wanning.zhou@probe.test", "city": "苏州"},
+        {"id": 3, "name": "北岛", "email": "beidao@probe.test", "city": "北京"},
+    ]
+}
+
+EVAL_ORDERS = {
+    "orders": [
+        {"id": 1, "sku": "PROBE-ORCHID-441", "total": 12880, "status": "ok"},
+        {"id": 2, "sku": "PROBE-MAPLE-902", "total": 7600, "status": "ok"},
+        {"id": 3, "sku": "PROBE-INK-330", "total": 420, "status": "hold"},
+    ]
+}
+
+EVAL_METRICS = {
+    "data": {
+        "activeUsers": 48291,
+        "revenue": 1938472,
+        "ratio": 0.125,
+        "queue": 1200,
+        "updatedAt": 1732147200000,
+    }
+}
+
+EVAL_REPO = {
+    "name": "json-server",
+    "language": "JavaScript",
+    "stars": 12543,
+    "description": "零代码搭一个完整的假 REST 接口，三十秒内可跑通。",
+}
+
+EVAL_PROFILE = {"region": "华东节点-上海", "owner": "探针实验室"}
+EVAL_BANNER = {"headline": "华东节点-上海", "note": "公告条"}
+EVAL_LATE = {"token": "late-render-token-66219", "label": "延迟渲染块"}
+
 
 class Handler(SimpleHTTPRequestHandler):
     def __init__(self, *args, **kwargs):
@@ -77,9 +114,23 @@ class Handler(SimpleHTTPRequestHandler):
         if path == "/api/users":
             return self._json({"users": USERS}, delay=0.15)
         if path == "/api/stats":
-            return self._json(STATS, delay=0.28)
+            return self._json({"data": STATS}, delay=0.28)
         if path == "/api/posts/88021":
             return self._json(POST, delay=0.2)
+        if path == "/api/eval/users":
+            return self._json(EVAL_USERS, delay=0.05)
+        if path == "/api/eval/orders":
+            return self._json(EVAL_ORDERS, delay=0.05)
+        if path == "/api/eval/metrics":
+            return self._json(EVAL_METRICS, delay=0.05)
+        if path == "/api/eval/repo":
+            return self._json(EVAL_REPO, delay=0.05)
+        if path == "/api/eval/profile":
+            return self._json(EVAL_PROFILE, delay=0.05)
+        if path == "/api/eval/banner":
+            return self._json(EVAL_BANNER, delay=0.05)
+        if path == "/api/eval/late":
+            return self._json(EVAL_LATE, delay=0.05)
         if path in ("/", "/index.html"):
             self.path = "/index.html"
         return super().do_GET()

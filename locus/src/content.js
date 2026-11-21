@@ -54,6 +54,8 @@
     panelOpen: false,
     inspectOn: false,
     pickedEl: null,
+    numbersOn: false,
+    fieldHits: [],
     selectedId: null,
     view: "list",
     filters: { q: "", method: "", status: "" },
@@ -141,6 +143,8 @@
         else if (cmd === "toggle-panel") setPanel(!state.panelOpen);
         else if (cmd === "set-inspect") setInspect(!!data.payload);
         else if (cmd === "toggle-inspect") setInspect(!state.inspectOn);
+        else if (cmd === "set-numbers") setNumbers(!!data.payload);
+        else if (cmd === "toggle-numbers") setNumbers(!state.numbersOn);
         else if (cmd === "clear") clearAll();
       }
     } catch (_) {}
@@ -171,73 +175,329 @@
 
   /* -------------------- value extraction -------------------- */
 
-  function extractValues(body, contentType) {
-    if (!body || typeof body !== "string") return [];
+  function hasCjk(s) {
+    return /[\u3400-\u9fff]/.test(s || "");
+  }
+
+  function trimFixed(n, digits) {
+    return n.toFixed(digits).replace(/(\.\d*?)0+$/, "$1").replace(/\.$/, "");
+  }
+
+  function numberForms(n) {
+    const forms = [];
+    const seen = new Set();
+    function add(s) {
+      if (s == null || s === "" || seen.has(s)) return;
+      seen.add(s);
+      forms.push(String(s));
+    }
+    if (!Number.isFinite(n)) return forms;
+    add(String(n));
+    const abs = Math.abs(n);
+    if (Number.isInteger(n) && abs >= 1000) {
+      add(String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ","));
+    }
+    if (abs >= 1000) {
+      add(trimFixed(n / 1000, 1) + "k");
+      add(trimFixed(n / 1000, 1) + "K");
+    }
+    if (abs >= 10000) {
+      add(trimFixed(n / 10000, 1) + "万");
+      add(trimFixed(n / 10000, 2) + "万");
+    }
+    if (abs > 0 && abs <= 1) {
+      const p = n * 100;
+      add(trimFixed(p, 0) + "%");
+      add(trimFixed(p, 1) + "%");
+    }
+    if (abs >= 1e12 && abs < 1e14) {
+      try { add(new Date(n).toISOString().slice(0, 10)); } catch (_) {}
+    }
+    return forms;
+  }
+
+  function parseLooseNumber(text) {
+    if (text == null) return null;
+    const t = String(text).trim();
+    if (!t || t.length > 40) return null;
+    let m = t.match(/^([+-]?[\d,]+(?:\.\d+)?)\s*%$/);
+    if (m) {
+      const n = parseFloat(m[1].replace(/,/g, ""));
+      return Number.isFinite(n) ? { value: n / 100, kind: "percent" } : null;
+    }
+    m = t.match(/^([+-]?[\d,]+(?:\.\d+)?)\s*万$/);
+    if (m) {
+      const n = parseFloat(m[1].replace(/,/g, ""));
+      return Number.isFinite(n) ? { value: n * 10000, kind: "wan" } : null;
+    }
+    m = t.match(/^([+-]?[\d,]+(?:\.\d+)?)\s*[kK]$/);
+    if (m) {
+      const n = parseFloat(m[1].replace(/,/g, ""));
+      return Number.isFinite(n) ? { value: n * 1000, kind: "k" } : null;
+    }
+    m = t.match(/^[¥￥$€]\s*([+-]?[\d,]+(?:\.\d+)?)$/);
+    if (m) {
+      const n = parseFloat(m[1].replace(/,/g, ""));
+      return Number.isFinite(n) ? { value: n, kind: "plain" } : null;
+    }
+    m = t.match(/^([+-]?\d{1,3}(?:,\d{3})+(?:\.\d+)?)$/);
+    if (m) {
+      const n = parseFloat(m[1].replace(/,/g, ""));
+      return Number.isFinite(n) ? { value: n, kind: "plain" } : null;
+    }
+    if (/^[+-]?\d+(\.\d+)?$/.test(t)) {
+      const n = parseFloat(t);
+      return Number.isFinite(n) ? { value: n, kind: "plain" } : null;
+    }
+    if (/^\d{4}-\d{2}-\d{2}$/.test(t)) return { value: t, kind: "date" };
+    return null;
+  }
+
+  function numbersClose(raw, loose) {
+    if (!loose || loose.kind === "date") return false;
+    if (typeof raw !== "number" || !Number.isFinite(raw)) return false;
+    const got = loose.value;
+    if (typeof got !== "number" || !Number.isFinite(got)) return false;
+    if (loose.kind === "percent") return Math.abs(raw) <= 1 && Math.abs(raw - got) <= 0.002;
+    if (loose.kind === "wan" || loose.kind === "k") {
+      return Math.abs(raw - got) / Math.max(Math.abs(raw), 1) <= 0.015;
+    }
+    return Math.abs(raw - got) <= 1e-6;
+  }
+
+  function fieldWeight(value, kind) {
+    if (kind === "number") {
+      const abs = Math.abs(Number(value));
+      if (abs > 0 && abs <= 1) return 0.72;
+      if (abs >= 100000) return 0.9;
+      if (abs >= 10000) return 0.82;
+      if (abs >= 1000) return 0.66;
+      if (abs >= 100) return 0.42;
+      return 0.12;
+    }
+    const s = String(value || "");
+    if (s.indexOf("@") !== -1 && s.length >= 6) return 1;
+    if (s.length >= 18) return 1;
+    if (hasCjk(s) && s.length >= 6) return 0.95;
+    if (hasCjk(s) && s.length >= 4) return 0.82;
+    if (hasCjk(s) && s.length >= 2) return 0.52;
+    if (s.length >= 12) return 0.86;
+    if (s.length >= 8) return 0.7;
+    if (s.length >= 4) return 0.38;
+    return 0.12;
+  }
+
+  function extractFields(body, contentType) {
+    const fields = [];
+    if (!body || typeof body !== "string") return fields;
     const ct = (contentType || "").toLowerCase();
     let data = body;
-    const looksJson = ct.includes("json") || /^\s*[{[]/.test(body);
-    if (looksJson) {
+    if (ct.indexOf("json") !== -1 || /^\s*[{[]/.test(body)) {
       try { data = JSON.parse(body); } catch (_) { data = body; }
     }
-    const values = [];
     const seen = new Set();
-
-    function add(s) {
-      if (s == null) return;
-      const str = String(s).trim();
+    function push(path, value) {
+      if (value == null) return;
+      const t = typeof value;
+      if (t === "number") {
+        if (!Number.isFinite(value)) return;
+        const text = String(value);
+        const key = path + "|" + text;
+        if (seen.has(key) || fields.length > 140) return;
+        seen.add(key);
+        fields.push({
+          path: path || "value",
+          text: text,
+          numeric: value,
+          kind: "number",
+          weight: fieldWeight(value, "number"),
+          forms: numberForms(value)
+        });
+        return;
+      }
+      if (t !== "string") return;
+      const str = value.trim();
       if (str.length < 2 || str.length > 180) return;
       if (STOP_WORDS.has(str.toLowerCase())) return;
       if (/^\d{1,2}$/.test(str)) return;
-      if (/^data:/i.test(str)) return;
-      if (/^[A-Za-z0-9+/=._-]{80,}$/.test(str) && !/\s/.test(str)) return;
-      try {
-        if (/^[\s\p{P}]+$/u.test(str)) return;
-      } catch (_) {
-        if (/^[\s.,;:!?()[\]{}'"]+$/.test(str)) return;
-      }
-      const key = str.toLowerCase();
-      if (seen.has(key)) return;
+      const key = path + "|" + str.toLowerCase();
+      if (seen.has(key) || fields.length > 140) return;
       seen.add(key);
-      values.push(str);
+      fields.push({
+        path: path || "text",
+        text: str,
+        numeric: null,
+        kind: "string",
+        weight: fieldWeight(str, "string"),
+        forms: [str]
+      });
     }
-
-    function walk(v, depth) {
-      if (depth > 8 || values.length > 200) return;
-      if (v == null) return;
+    function walk(v, path, depth) {
+      if (v == null || depth > 8) return;
       const t = typeof v;
-      if (t === "string") add(v);
-      else if (t === "number") {
-        if (!Number.isFinite(v)) return;
-        const abs = Math.abs(v);
-        if (abs >= 100 || String(Math.abs(Math.trunc(v))).length >= 3) add(String(v));
-      } else if (t === "boolean") return;
+      if (t === "string" || t === "number") push(path, v);
       else if (Array.isArray(v)) {
-        for (let i = 0; i < v.length; i++) walk(v[i], depth + 1);
+        for (let i = 0; i < v.length && i < 40; i++) walk(v[i], (path ? path : "") + "[" + i + "]", depth + 1);
       } else if (t === "object") {
         const keys = Object.keys(v);
-        for (let i = 0; i < keys.length; i++) walk(v[keys[i]], depth + 1);
+        for (let i = 0; i < keys.length; i++) {
+          const k = keys[i];
+          walk(v[k], path ? path + "." + k : k, depth + 1);
+        }
       }
     }
-
-    if (typeof data === "string") {
-      const tokens = data.split(/\s+/).filter((w) => w.length >= 4 && w.length <= 80);
-      for (let i = 0; i < Math.min(tokens.length, 40); i++) add(tokens[i]);
-    } else {
-      walk(data, 0);
-    }
-    values.sort((a, b) => b.length - a.length);
-    return values.slice(0, MAX_VALUES);
+    if (typeof data === "string") push("text", data);
+    else walk(data, "", 0);
+    return fields;
   }
 
-  function contentTypeOf(rec) {
-    const h = rec.responseHeaders || {};
-    for (const k in h) {
-      if (k.toLowerCase() === "content-type") return h[k] || "";
+  function ensureFields(rec) {
+    if (!rec) return [];
+    if (!rec._fields || rec._fieldsBody !== rec.responseBody) {
+      rec._fields = extractFields(rec.responseBody || "", contentTypeOf(rec));
+      rec._fieldsBody = rec.responseBody;
     }
-    return "";
+    return rec._fields;
   }
 
-  /* -------------------- DOM search -------------------- */
+  function buildOwnerMap() {
+    const map = new Map();
+    for (let i = 0; i < state.records.length; i++) {
+      const fields = ensureFields(state.records[i]);
+      const seen = new Set();
+      for (let j = 0; j < fields.length; j++) {
+        const key = String(fields[j].text).trim().toLowerCase();
+        if (seen.has(key)) continue;
+        seen.add(key);
+        map.set(key, (map.get(key) || 0) + 1);
+      }
+    }
+    return map;
+  }
+
+  function collectTexts() {
+    const out = [];
+    const root = document.body || document.documentElement;
+    if (!root) return out;
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
+      acceptNode: function (node) {
+        const p = node.parentElement;
+        if (!p || SKIP_TAGS.has(p.tagName) || isOurNode(p)) return NodeFilter.FILTER_REJECT;
+        if (!node.nodeValue || !node.nodeValue.trim()) return NodeFilter.FILTER_REJECT;
+        return NodeFilter.FILTER_ACCEPT;
+      }
+    });
+    let scanned = 0;
+    let node;
+    while ((node = walker.nextNode()) && scanned < MAX_SCAN_NODES) {
+      scanned++;
+      const el = node.parentElement;
+      if (!el || !isVisible(el)) continue;
+      const trimmed = node.nodeValue.replace(/\s+/g, " ").trim();
+      if (!trimmed) continue;
+      out.push({ el: el, trimmed: trimmed, loose: parseLooseNumber(trimmed) });
+    }
+    return out;
+  }
+
+  function scoreFieldNode(field, node, penalty) {
+    const w = field.weight * penalty;
+    if (w < 0.2) return null;
+    if (node.trimmed === field.text) return { score: w, how: "exact" };
+    if (field.kind === "number") {
+      for (let i = 0; i < field.forms.length; i++) {
+        if (node.trimmed === field.forms[i]) return { score: w * 0.98, how: "format" };
+      }
+      for (let i = 0; i < field.forms.length; i++) {
+        const form = field.forms[i];
+        if (form.length >= 3 && form !== field.text && textHasValue(node.trimmed, form)) {
+          return { score: w * 0.9, how: "format", text: form };
+        }
+      }
+      if (node.loose && node.loose.kind === "date") {
+        for (let i = 0; i < field.forms.length; i++) {
+          if (field.forms[i] === node.trimmed) return { score: w * 0.92, how: "date" };
+        }
+      } else if (numbersClose(field.numeric, node.loose)) {
+        return { score: w * 0.95, how: "loose" };
+      }
+      return null;
+    }
+    if (field.weight >= 0.7 && field.text.length >= 8 && textHasValue(node.trimmed, field.text)) {
+      return { score: w * 0.62, how: "substr" };
+    }
+    return null;
+  }
+
+  function mergeEntryGroup(list, target) {
+    const all = [];
+    for (let i = 0; i < list.length; i++) list[i][1].forEach(function (h) { all.push(h); });
+    return [target, all];
+  }
+
+  function clusterBy(entries, ancestor) {
+    if (entries.length < 2) return entries;
+    const groups = new Map();
+    for (let i = 0; i < entries.length; i++) {
+      const key = ancestor(entries[i][0]);
+      const bucket = key && !isTooLarge(key) && !isOurNode(key) ? key : null;
+      if (!groups.has(bucket)) groups.set(bucket, []);
+      groups.get(bucket).push(entries[i]);
+    }
+    const out = [];
+    groups.forEach(function (list, key) {
+      if (key && list.length >= 2) out.push(mergeEntryGroup(list, key));
+      else list.forEach(function (e) { out.push(e); });
+    });
+    return out;
+  }
+
+  function promoteContainers(entries) {
+    if (entries.length < 2) return entries;
+    let cur = clusterBy(entries, function (el) { return el.parentElement; });
+    cur = clusterBy(cur, function (el) { return el.parentElement && el.parentElement.parentElement; });
+    cur = clusterBy(cur, function (el) {
+      let n = el;
+      for (let i = 0; i < 5 && n; i++) {
+        if (n.tagName === "TABLE") return n;
+        n = n.parentElement;
+      }
+      return null;
+    });
+    cur = clusterBy(cur, function (el) {
+      let n = el;
+      for (let i = 0; i < 5 && n; i++) {
+        if (n.tagName === "SECTION") return n;
+        n = n.parentElement;
+      }
+      return null;
+    });
+    return cur;
+  }
+
+  function setFieldHits(recordId, hits) {
+    state.fieldHits = state.fieldHits.filter(function (h) { return h.recordId !== recordId; });
+    const seen = new Set();
+    for (let i = 0; i < hits.length; i++) {
+      const h = hits[i];
+      if (!h.el) continue;
+      const key = h.field.path + "|" + h.text;
+      if (seen.has(key + h.el)) continue;
+      seen.add(key + h.el);
+      state.fieldHits.push({
+        el: h.el,
+        recordId: recordId,
+        path: h.field.path,
+        text: h.text,
+        raw: h.field.text,
+        numeric: h.field.kind === "number",
+        score: h.score
+      });
+    }
+  }
+
+  /* -------------------- DOM search (legacy helpers kept for geometry) -------------------- */
+
 
   function isOurNode(el) {
     if (!el) return false;
@@ -266,6 +526,14 @@
     }
   }
 
+  function contentTypeOf(rec) {
+    const h = rec.responseHeaders || {};
+    for (const k in h) {
+      if (k.toLowerCase() === "content-type") return h[k] || "";
+    }
+    return "";
+  }
+
   function hasBoundary(text, value, idx) {
     const before = idx <= 0 ? "" : text.charAt(idx - 1);
     const after = idx + value.length >= text.length ? "" : text.charAt(idx + value.length);
@@ -290,65 +558,6 @@
     return false;
   }
 
-  function searchDom(values) {
-    const matches = [];
-    if (!values || !values.length) return matches;
-    const root = document.body || document.documentElement;
-    if (!root) return matches;
-
-    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
-      acceptNode: function (node) {
-        const p = node.parentElement;
-        if (!p) return NodeFilter.FILTER_REJECT;
-        if (SKIP_TAGS.has(p.tagName)) return NodeFilter.FILTER_REJECT;
-        if (isOurNode(p)) return NodeFilter.FILTER_REJECT;
-        const t = node.nodeValue;
-        if (!t || !t.trim()) return NodeFilter.FILTER_REJECT;
-        return NodeFilter.FILTER_ACCEPT;
-      }
-    });
-
-    let scanned = 0;
-    let node;
-    while ((node = walker.nextNode()) && scanned < MAX_SCAN_NODES) {
-      scanned++;
-      const text = node.nodeValue;
-      for (let i = 0; i < values.length; i++) {
-        const v = values[i];
-        if (textHasValue(text, v)) {
-          const el = node.parentElement;
-          if (el && isVisible(el)) matches.push({ el: el, value: v, how: "text" });
-        }
-      }
-    }
-
-    const elWalker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT, {
-      acceptNode: function (el) {
-        if (SKIP_TAGS.has(el.tagName)) return NodeFilter.FILTER_REJECT;
-        if (isOurNode(el)) return NodeFilter.FILTER_REJECT;
-        return NodeFilter.FILTER_ACCEPT;
-      }
-    });
-    let elScanned = 0;
-    let el;
-    while ((el = elWalker.nextNode()) && elScanned < MAX_SCAN_NODES) {
-      elScanned++;
-      for (let a = 0; a < ATTRS.length; a++) {
-        const attr = ATTRS[a];
-        let val = "";
-        try { val = el.getAttribute(attr) || (attr === "value" ? el.value : "") || ""; } catch (_) { val = ""; }
-        if (!val) continue;
-        for (let i = 0; i < values.length; i++) {
-          const v = values[i];
-          if (val === v || textHasValue(String(val), v)) {
-            if (isVisible(el)) matches.push({ el: el, value: v, how: "attr:" + attr });
-          }
-        }
-      }
-    }
-    return matches;
-  }
-
   function isTooLarge(el) {
     try {
       if (!el || el === document.body || el === document.documentElement) return true;
@@ -359,6 +568,7 @@
       const covers = rect.height > window.innerHeight * 0.88 && rect.width > vw * 0.88;
       if (covers && (id === "root" || id === "app" || id === "__next" || id === "app-root")) return true;
       if (rect.height > vh * 0.7 && rect.width > vw * 0.9) return true;
+      if ((el.tagName === "MAIN" || el.tagName === "BODY") && el.querySelectorAll("section, article, aside").length >= 3) return true;
       return false;
     } catch (_) {
       return false;
@@ -520,63 +730,170 @@
   function setDataMapping(record, containers, values) {
     const m = getMapping(record.id);
     m.values = values;
-    const next = containers
-      .filter((el) => el && el.isConnected && !isOurNode(el) && !isTooLarge(el))
-      .map((el) => ({ el: el, reason: "data", confidence: 0.9 }));
+    const next = [];
+    for (let i = 0; i < containers.length; i++) {
+      const item = containers[i];
+      const el = item && item.el ? item.el : item;
+      const confidence = item && item.confidence != null ? item.confidence : 0.9;
+      if (!el || !el.isConnected || isOurNode(el) || isTooLarge(el)) continue;
+      if (confidence < 0.5) continue;
+      next.push({ el: el, reason: "data", confidence: confidence });
+    }
     if (!next.length) return false;
-    const timingOnly = m.containers.filter((c) => c.reason === "timing");
+    const timingOnly = m.containers.filter(function (c) { return c.reason === "timing"; });
     m.containers = next.concat(
-      timingOnly.filter((c) => c.el && c.el.isConnected && next.every((n) => !overlaps(n.el, c.el)))
+      timingOnly.filter(function (c) { return c.el && c.el.isConnected && next.every(function (n) { return !overlaps(n.el, c.el); }); })
     );
     m.reason = "data";
-    m.confidence = 0.9;
+    m.confidence = next.reduce(function (acc, c) { return Math.max(acc, c.confidence); }, 0);
     next.forEach(function (n) { purgeOverlappingTiming(n.el, record.id); });
     return true;
   }
 
   function addTimingMapping(record, el) {
     if (!el || !el.isConnected || isOurNode(el) || isTooLarge(el)) return;
+    if (SKIP_TAGS.has(el.tagName) || el.tagName === "HTML" || el.tagName === "BODY") return;
+    const m = getMapping(record.id);
+    if (m.containers.some(function (c) { return c.reason === "data"; })) return;
     if (elementAlreadyDataMatched(el, record.id)) return;
+    const fields = record._fields || [];
+    let blob = "";
+    try { blob = (el.innerText || "").slice(0, 600); } catch (_) { blob = ""; }
+    let strong = false;
+    for (let i = 0; i < fields.length; i++) {
+      if (fields[i].weight >= 0.7 && blob.indexOf(fields[i].text) !== -1) { strong = true; break; }
+    }
+    if (!strong) return;
     const block = walkUpToBlock(el);
     const target = block && !isTooLarge(block) ? block : el;
-    if (isTooLarge(target) || isOurNode(target)) return;
+    if (isTooLarge(target) || isOurNode(target) || SKIP_TAGS.has(target.tagName)) return;
     if (elementAlreadyDataMatched(target, record.id)) return;
-    const m = getMapping(record.id);
     for (let i = 0; i < m.containers.length; i++) {
       const c = m.containers[i];
-      if (c.el === target || (c.el && (c.el.contains(target) || target.contains(c.el)))) {
-        if (c.reason === "data") return;
-        return;
-      }
+      if (c.el === target || (c.el && (c.el.contains(target) || target.contains(c.el)))) return;
     }
-    m.containers.push({ el: target, reason: "timing", confidence: 0.4 });
+    m.containers.push({ el: target, reason: "timing", confidence: 0.62 });
     if (!m.reason) {
       m.reason = "timing";
-      m.confidence = 0.4;
+      m.confidence = 0.62;
     }
   }
 
   function matchRecord(record) {
+    try {
     if (!record || (record.error && !record.responseBody)) return;
     const ct = contentTypeOf(record);
     if (ct && !/json|text|javascript|xml|html/i.test(ct) && !/^\s*[{[]/.test(record.responseBody || "")) return;
-    const values = extractValues(record.responseBody || "", ct);
-    if (!values.length) return;
-    const hits = searchDom(values);
-    if (!hits.length) return;
-    function isWeakValue(v) {
-      if (v == null) return true;
-      const s = String(v);
-      if (/^\d{1,5}$/.test(s)) return true;
-      if (s.length < 4) return true;
-      return false;
+    for (let i = 0; i < state.records.length; i++) ensureFields(state.records[i]);
+    const fields = record._fields || [];
+    if (!fields.length) return;
+    const owners = buildOwnerMap();
+    const nodes = collectTexts();
+    if (!nodes.length) return;
+
+    const hits = [];
+    for (let f = 0; f < fields.length; f++) {
+      const field = fields[f];
+      const ownersN = owners.get(String(field.text).trim().toLowerCase()) || 1;
+      const penalty = ownersN > 1 ? 0.15 : 1;
+      if (field.weight * penalty < 0.2) continue;
+      for (let n = 0; n < nodes.length; n++) {
+        const scored = scoreFieldNode(field, nodes[n], penalty);
+        if (!scored || scored.score < 0.2) continue;
+        hits.push({
+          field: field,
+          el: nodes[n].el,
+          text: scored.text || nodes[n].trimmed,
+          score: scored.score,
+          how: scored.how
+        });
+      }
     }
-    const strongHits = hits.filter(function (h) { return !isWeakValue(h.value); });
-    const used = strongHits.length ? strongHits : hits;
-    const valueSet = new Set(used.map((h) => h.value));
-    const containers = nearestCommonContainers(used.map((h) => h.el));
-    setDataMapping(record, containers, [...valueSet]);
+    if (!hits.length) return;
+
+    const byText = new Map();
+    for (let i = 0; i < hits.length; i++) {
+      const key = hits[i].field.text;
+      if (!byText.has(key)) byText.set(key, []);
+      byText.get(key).push(hits[i]);
+    }
+    const dropped = new Set();
+    byText.forEach(function (list, key) {
+      const blocks = [];
+      const seen = new Set();
+      for (let i = 0; i < list.length; i++) {
+        const b = walkUpToBlock(list[i].el) || list[i].el;
+        if (!seen.has(b)) { seen.add(b); blocks.push(b); }
+      }
+      let groups = blocks.length;
+      if (blocks.length >= 2 && blocks.every(function (b) { return b.parentElement && b.parentElement === blocks[0].parentElement; })) {
+        groups = 1;
+      }
+      const best = list.reduce(function (m, h) { return Math.max(m, h.score); }, 0);
+      if (groups >= 4) dropped.add(key);
+      else if (groups >= 2 && best < 0.8) dropped.add(key);
+    });
+
+    const kept = hits.filter(function (h) { return !dropped.has(h.field.text); });
+    if (!kept.length) return;
+
+    const buckets = new Map();
+    for (let i = 0; i < kept.length; i++) {
+      const h = kept[i];
+      const block = walkUpToBlock(h.el) || h.el;
+      const container = block && !isTooLarge(block) ? block : h.el;
+      if (!container || isTooLarge(container) || isOurNode(container)) continue;
+      if (!buckets.has(container)) buckets.set(container, []);
+      buckets.get(container).push(h);
+    }
+    let entries = [];
+    buckets.forEach(function (list, el) { entries.push([el, list]); });
+    entries = promoteContainers(entries);
+
+    const accepted = [];
+    entries.forEach(function (pair) {
+      const el = pair[0];
+      const list = pair[1];
+      if (!el || isTooLarge(el) || isOurNode(el)) return;
+      const bestByPath = new Map();
+      for (let i = 0; i < list.length; i++) {
+        const h = list[i];
+        const prev = bestByPath.get(h.field.path) || 0;
+        if (h.score > prev) bestByPath.set(h.field.path, h.score);
+      }
+      let total = 0;
+      let best = 0;
+      bestByPath.forEach(function (s) { total += s; if (s > best) best = s; });
+      const formatted = list.some(function (h) { return h.how === "format" || h.how === "loose" || h.how === "date"; });
+      const exactText = list.some(function (h) {
+        return h.how === "exact" && h.field.kind === "string" && h.score >= 0.48 && h.field.text.length >= 3;
+      });
+      if (!(total >= 0.8 || best >= 0.75 || (formatted && best >= 0.55) || exactText)) return;
+      accepted.push({ el: el, confidence: Math.max(0.55, Math.min(0.97, best)), fields: list });
+    });
+    if (!accepted.length) return;
+    const finalC = accepted.filter(function (a) {
+      return !accepted.some(function (b) { return b !== a && b.el.contains(a.el); });
+    });
+    const values = [];
+    const seenV = new Set();
+    const keptHits = [];
+    finalC.forEach(function (c) {
+      c.fields.forEach(function (h) {
+        if (!seenV.has(h.field.text)) { seenV.add(h.field.text); values.push(h.field.text); }
+        if (c.el === h.el || c.el.contains(h.el)) keptHits.push(h);
+      });
+    });
+    setDataMapping(record, finalC, values);
+    setFieldHits(record.id, keptHits);
+    } catch (err) {
+      try {
+        const host = document.querySelector(HOST_TAG);
+        if (host) host.setAttribute("data-locus-match-error", String(err && err.stack || err));
+      } catch (_) {}
+    }
   }
+
 
   function clearMatchTimers(id) {
     const timers = state.matchTimers.get(id);
@@ -595,6 +912,7 @@
         try {
           matchRecord(record);
           if (state.annotateOn) renderOverlays();
+          renderNumberTags();
           if (isTop) renderPanelSoft();
           updateDebug();
         } catch (_) {}
@@ -654,6 +972,7 @@
       }
 
       if (state.annotateOn) renderOverlays();
+      renderNumberTags();
       if (isTop) renderPanelSoft();
       updateDebug();
     } catch (_) {}
@@ -711,6 +1030,7 @@
   box-shadow: 0 0 0 1px rgba(0,0,0,.28), 0 0 16px color-mix(in srgb, var(--c, #e85d04) 55%, transparent);
 }
 .box.selected { border-width: 3px; }
+.box.low { border-style: dashed; }
 .badges {
   position: absolute;
   top: -10px;
@@ -823,6 +1143,7 @@
   height: 28px; padding: 0 8px; border-radius: 6px; cursor: pointer; font: inherit; font-size: 11px;
 }
 .btn:hover { border-color: #e85d04; color: #fff; }
+.btn.on { background: #e85d04; color: #fff; border-color: #e85d04; }
 .btn.danger:hover { border-color: #9b2226; background: #3a1416; }
 .body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .list { flex: 1; min-height: 0; overflow: auto; padding: 4px 0; }
@@ -899,6 +1220,15 @@
   font-size: 13px; padding: 7px 8px; border-radius: 6px; cursor: pointer;
 }
 .ctx button:hover, .ctx button:focus { background: rgba(232,93,4,.2); color: #fff; outline: none; }
+.num-layer { position: absolute; inset: 0; pointer-events: none; }
+.num-tag, .num-hover {
+  position: absolute; pointer-events: none; z-index: 4;
+  max-width: 280px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  background: #1a140f; color: #ffd7a8; border: 1px solid rgba(244,162,97,.7);
+  border-radius: 4px; font-size: 10px; line-height: 1.3; padding: 1px 5px;
+  box-shadow: 0 2px 8px rgba(0,0,0,.35);
+}
+.num-hover { z-index: 6; }
 .toast {
   position: absolute; bottom: 18px; left: 50%; transform: translateX(-50%);
   background: #1a1f2a; border: 1px solid #e85d04; color: #fff; padding: 6px 12px;
@@ -917,6 +1247,8 @@
       root.innerHTML =
         "<style>" + CSS + "</style>" +
         '<div class="overlays"></div>' +
+        '<div class="num-layer"></div>' +
+        '<div class="num-hover" hidden></div>' +
         '<div class="tooltip" hidden></div>' +
         '<div class="inspect-box" hidden></div>' +
         '<div class="inspect-pop" hidden></div>' +
@@ -947,7 +1279,9 @@
   function liveContainers(id) {
     const m = state.mappings.get(id);
     if (!m) return [];
-    return m.containers.filter(function (c) { return c.el && c.el.isConnected; });
+    return m.containers.filter(function (c) {
+      return c.el && c.el.isConnected && (c.confidence == null || c.confidence >= 0.5);
+    });
   }
 
   function allRegions() {
@@ -988,17 +1322,86 @@
       const primary = items[0];
       const color = colorFor(primary.rec.id);
       const selected = items.some(function (it) { return it.rec.id === state.selectedId; });
+      const topConf = items.reduce(function (m, it) { return Math.max(m, (it.mapping && it.mapping.confidence) || 0); }, 0);
       const badges = items.map(function (it) {
         return '<span class="badge" data-id="' + esc(it.rec.id) + '" style="--c:' + colorFor(it.rec.id) + '">' + it.recIndex + "</span>";
       }).join("");
       const ids = items.map(function (it) { return it.rec.id; }).join(",");
       html.push(
-        '<div class="box' + (selected ? " selected" : "") + '" data-ids="' + esc(ids) + '" style="--c:' + color +
+        '<div class="box' + (selected ? " selected" : "") + (topConf && topConf < 0.75 ? " low" : "") + '" data-ids="' + esc(ids) + '" style="--c:' + color +
         ";top:" + rect.top + "px;left:" + rect.left + "px;width:" + rect.width + "px;height:" + rect.height + 'px">' +
         '<div class="badges">' + badges + "</div></div>"
       );
     });
     ov.innerHTML = html.join("");
+  }
+
+  function fieldPathsFor(id) {
+    const nums = [];
+    const rest = [];
+    for (let i = 0; i < state.fieldHits.length; i++) {
+      const h = state.fieldHits[i];
+      if (h.recordId !== id) continue;
+      if (h.numeric && nums.indexOf(h.path) === -1) nums.push(h.path);
+      else if (!h.numeric && rest.indexOf(h.path) === -1) rest.push(h.path);
+    }
+    return nums.concat(rest).slice(0, 8);
+  }
+
+  function fieldLabel(hit) {
+    const rec = state.records.find(function (r) { return r.id === hit.recordId; });
+    const url = rec ? pathnameOnly(rec.url) : "";
+    return (url ? url + " → " : "") + hit.path;
+  }
+
+  function findFieldHit(el) {
+    let n = el;
+    let textHit = null;
+    for (let depth = 0; n && n.nodeType === 1 && depth < 5; depth++) {
+      for (let i = 0; i < state.fieldHits.length; i++) {
+        const h = state.fieldHits[i];
+        if (h.el !== n) continue;
+        if (h.numeric) return h;
+        if (!textHit) textHit = h;
+      }
+      n = n.parentElement;
+    }
+    return textHit;
+  }
+
+  function renderNumberTags() {
+    const layer = state.host && state.host.shadowRoot && state.host.shadowRoot.querySelector(".num-layer");
+    if (!layer) return;
+    if (!state.numbersOn) {
+      layer.innerHTML = "";
+      return;
+    }
+    const html = [];
+    const seen = new Set();
+    for (let i = 0; i < state.fieldHits.length; i++) {
+      const h = state.fieldHits[i];
+      if (!h.numeric || !h.el || !h.el.isConnected || seen.has(h.el)) continue;
+      seen.add(h.el);
+      const rect = h.el.getBoundingClientRect();
+      if (rect.width < 2 && rect.height < 2) continue;
+      const top = Math.max(2, rect.top - 16);
+      html.push('<div class="num-tag" style="top:' + top + "px;left:" + Math.max(2, rect.left) + 'px">' + esc(fieldLabel(h)) + "</div>");
+    }
+    layer.innerHTML = html.join("");
+  }
+
+  function showNumberHover(hit) {
+    const el = state.host && state.host.shadowRoot && state.host.shadowRoot.querySelector(".num-hover");
+    if (!el) return;
+    if (!hit || !hit.el || !hit.el.isConnected || state.numbersOn) {
+      el.hidden = true;
+      return;
+    }
+    const rect = hit.el.getBoundingClientRect();
+    el.textContent = fieldLabel(hit);
+    el.hidden = false;
+    el.style.left = Math.max(2, rect.left) + "px";
+    el.style.top = Math.max(2, rect.top - 18) + "px";
   }
 
   function hideTooltip() {
@@ -1012,6 +1415,7 @@
     const m = state.mappings.get(id);
     const reason = m && m.reason === "data" ? "数据匹配" : m && m.reason === "timing" ? "时序关联" : "未匹配区域";
     const conf = m && m.confidence ? Math.round(m.confidence * 100) + "%" : "—";
+    const paths = fieldPathsFor(id);
     const el = shadow().querySelector(".tooltip");
     el.innerHTML =
       '<div class="row"><span class="chip ' + esc((rec.method || "").toLowerCase()) + '">' + esc(rec.method) +
@@ -1019,7 +1423,8 @@
       esc(rec.error && !rec.status ? "ERR" : String(rec.status)) + "</span>" +
       "<span>" + esc(String(rec.duration || 0)) + " ms</span></div>" +
       '<div class="path">' + esc(urlPath(rec.url)) + "</div>" +
-      '<div class="meta">' + reason + " · 置信度 " + conf + (rec.initiator ? " · " + rec.initiator : "") + "</div>";
+      '<div class="meta">' + reason + " · 置信度 " + conf + (rec.initiator ? " · " + rec.initiator : "") + "</div>" +
+      (paths.length ? '<div class="meta">字段 ' + esc(paths.join("、")) + "</div>" : "");
     el.hidden = false;
     const left = Math.min(x + 12, window.innerWidth - 328);
     const top = Math.min(y + 12, window.innerHeight - 120);
@@ -1099,6 +1504,7 @@
     posRaf = requestAnimationFrame(function () {
       posRaf = 0;
       if (state.annotateOn) renderOverlays();
+      if (state.numbersOn) renderNumberTags();
     });
   }
 
@@ -1119,6 +1525,20 @@
     }, true);
     document.addEventListener("mousemove", onInspectMove, true);
     document.addEventListener("click", onInspectClick, true);
+    let hoverRaf = 0;
+    let hoverXY = null;
+    document.addEventListener("mousemove", function (e) {
+      hoverXY = { x: e.clientX, y: e.clientY, skip: isOurEvent(e) && !boxFromEvent(e) };
+      if (hoverRaf) return;
+      hoverRaf = requestAnimationFrame(function () {
+        hoverRaf = 0;
+        if (!hoverXY || state.numbersOn || hoverXY.skip || !state.fieldHits.length) {
+          showNumberHover(null);
+          return;
+        }
+        showNumberHover(fieldFromPoint(hoverXY.x, hoverXY.y));
+      });
+    }, true);
   }
 
   /* -------------------- panel -------------------- */
@@ -1213,6 +1633,22 @@
     return m.reason || "";
   }
 
+  function fieldDetailSection(id) {
+    const hits = state.fieldHits.filter(function (h) { return h.recordId === id; });
+    if (!hits.length) return "";
+    const rows = [];
+    const seen = new Set();
+    for (let i = 0; i < hits.length; i++) {
+      const h = hits[i];
+      const key = h.path + "|" + h.text;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      rows.push([h.path, h.text]);
+      if (rows.length >= 12) break;
+    }
+    return '<div class="sec"><div class="sec-h">字段路径</div>' + kvTable(rows) + "</div>";
+  }
+
   function renderDetails(rec) {
     if (!rec) return '<div class="empty">选择一条请求查看详情</div>';
     const q = parseQuery(rec.url);
@@ -1223,6 +1659,7 @@
       '<div class="full-url">' + esc(rec.url) + "</div>" +
       '<div class="reason">' + esc(reasonText(rec.id)) + " · 来源 " + esc(rec.initiator || "") + "</div>" +
       (rec.error ? '<div class="reason" style="color:#ff7a45">错误：' + esc(rec.error) + "</div>" : "") +
+      fieldDetailSection(rec.id) +
       '<div class="sec"><div class="sec-h">查询参数</div>' + kvTable(q) + "</div>" +
       '<div class="sec"><div class="sec-h">请求头</div>' + kvTable(headers) + "</div>" +
       '<div class="sec"><div class="sec-h">请求体</div>' + prettyBody(rec.requestBody, rec.requestBodyTruncated) + "</div>" +
@@ -1348,6 +1785,7 @@
         '<select data-role="status"><option value="">状态</option><option value="2xx">2xx</option><option value="3xx">3xx</option><option value="4xx">4xx</option><option value="5xx">5xx</option><option value="fail">失败</option></select>' +
         '<div class="tabs"><button data-view="list" class="on">列表</button><button data-view="stats">统计</button></div>' +
         '<div class="actions">' +
+          '<button class="btn" data-act="numbers" title="在页面上标出数字来自哪个字段">数字取值</button>' +
           '<button class="btn" data-act="curl" title="把选中请求复制为 cURL">复制 cURL</button>' +
           '<button class="btn" data-act="export">导出 JSON</button>' +
           '<button class="btn danger" data-act="clear">清空</button>' +
@@ -1449,6 +1887,7 @@
         if (act === "close") { setPanel(false); return; }
         if (act === "annotate") { setAnnotate(!state.annotateOn); return; }
         if (act === "inspect") { setInspect(!state.inspectOn); return; }
+        if (act === "numbers") { setNumbers(!state.numbersOn); return; }
         if (act === "curl") {
           const rec = state.records.find(function (r) { return r.id === state.selectedId; }) || filteredRecords()[0];
           if (rec) copyText(toCurl(rec), "已复制 cURL"); else toast("没有可复制的请求");
@@ -1500,6 +1939,8 @@
     shadow().querySelectorAll(".tabs button").forEach(function (b) {
       b.classList.toggle("on", b.dataset.view === state.view);
     });
+    const numBtn = shadow().querySelector('[data-act="numbers"]');
+    if (numBtn) numBtn.classList.toggle("on", !!state.numbersOn);
 
     const search = shadow().querySelector("[data-role=search]");
     const method = shadow().querySelector("[data-role=method]");
@@ -1758,8 +2199,17 @@
       e.preventDefault();
       e.stopPropagation();
     }
-    showContextMenu(recs, x, y);
+    showContextMenu(recs, x, y, fieldFromPoint(x, y));
     return true;
+  }
+
+  function fieldFromPoint(x, y) {
+    try {
+      const el = pageElementAt(x, y);
+      return el ? findFieldHit(el) : null;
+    } catch (_) {
+      return null;
+    }
   }
 
   function hideCtx(force) {
@@ -1768,7 +2218,7 @@
     if (ctx) ctx.hidden = true;
   }
 
-  function showContextMenu(recs, x, y) {
+  function showContextMenu(recs, x, y, fieldHit) {
     if (!recs || !recs.length) return;
     ensureHost();
     hideTooltip();
@@ -1783,7 +2233,10 @@
       ].map(function (pair) {
         return '<button type="button" role="menuitem" data-act="' + pair[0] + '" data-id="' + esc(rec.id) + '">' + pair[1] + "</button>";
       }).join("");
-      return '<div class="ctx-group" data-id="' + esc(rec.id) + '">' + head + buttons + "</div>";
+      const fieldBtn = fieldHit && fieldHit.recordId === rec.id
+        ? '<button type="button" role="menuitem" data-act="field" data-id="' + esc(rec.id) + '" data-path="' + esc(fieldHit.path) + '">复制字段路径</button>'
+        : "";
+      return '<div class="ctx-group" data-id="' + esc(rec.id) + '">' + head + buttons + fieldBtn + "</div>";
     }).join("");
     ctx.hidden = false;
     state.ctxOpenedAt = Date.now();
@@ -1804,10 +2257,16 @@
     if (act === "url") return "已复制请求地址";
     if (act === "params") return "已复制请求参数";
     if (act === "result") return "已复制请求结果";
+    if (act === "field") return "已复制字段路径";
     return "已复制";
   }
 
-  function performContextCopy(act, id) {
+  function performContextCopy(act, id, fieldPath) {
+    if (act === "field") {
+      if (!fieldPath) { toast("没有可复制的字段"); return; }
+      copyText(fieldPath, "已复制字段路径");
+      return;
+    }
     const rec = state.records.find(function (r) { return r.id === id; });
     if (!rec) {
       toast("没有可复制的请求");
@@ -1848,7 +2307,18 @@
           e.preventDefault();
           e.stopPropagation();
           e.__locusCtxHandled = true;
-          showContextMenu(recs, e.clientX, e.clientY);
+          showContextMenu(recs, e.clientX, e.clientY, fieldFromPoint(e.clientX, e.clientY));
+          return;
+        }
+      }
+      const fieldHit = fieldFromPoint(e.clientX, e.clientY);
+      if (fieldHit) {
+        const rec = state.records.find(function (r) { return r.id === fieldHit.recordId; });
+        if (rec) {
+          e.preventDefault();
+          e.stopPropagation();
+          e.__locusCtxHandled = true;
+          showContextMenu([rec], e.clientX, e.clientY, fieldHit);
           return;
         }
       }
@@ -1857,7 +2327,7 @@
         e.preventDefault();
         e.stopPropagation();
         e.__locusCtxHandled = true;
-        showContextMenu(picked, e.clientX, e.clientY);
+        showContextMenu(picked, e.clientX, e.clientY, fieldHit);
         return;
       }
       state.ctxOpenedAt = 0;
@@ -1876,9 +2346,10 @@
       e.stopPropagation();
       const act = btn.getAttribute("data-act");
       const id = btn.getAttribute("data-id");
+      const fieldPath = btn.getAttribute("data-path");
       state.ctxOpenedAt = 0;
       hideCtx(true);
-      performContextCopy(act, id);
+      performContextCopy(act, id, fieldPath);
     });
     ctx.addEventListener("contextmenu", function (e) {
       e.preventDefault();
@@ -1901,16 +2372,27 @@
       if (e.button !== 2 || e.__locusCtxHandled) return;
       if (pathHasClass(e, "panel") || pathHasClass(e, "inspect-pop") || pathHasClass(e, "tooltip") || pathHasClass(e, "ctx")) return;
       const box = state.annotateOn ? boxFromEvent(e) : null;
+      const fieldHit = fieldFromPoint(e.clientX, e.clientY);
       if (box && openBoxMenu(box, e.clientX, e.clientY, e)) {
         e.__locusCtxHandled = true;
         return;
+      }
+      if (fieldHit) {
+        const rec = state.records.find(function (r) { return r.id === fieldHit.recordId; });
+        if (rec) {
+          e.preventDefault();
+          e.stopPropagation();
+          e.__locusCtxHandled = true;
+          showContextMenu([rec], e.clientX, e.clientY, fieldHit);
+          return;
+        }
       }
       const picked = recordsForPickedContext(e);
       if (!picked.length) return;
       e.preventDefault();
       e.stopPropagation();
       e.__locusCtxHandled = true;
-      showContextMenu(picked, e.clientX, e.clientY);
+      showContextMenu(picked, e.clientX, e.clientY, fieldHit);
     }, true);
     document.addEventListener("contextmenu", onContextMenu, true);
   }
@@ -1924,6 +2406,16 @@
     ensureHost();
     bindOverlayEvents();
     renderOverlays();
+    if (isTop && state.panelOpen) renderPanel(false);
+    syncUi();
+    updateDebug();
+  }
+
+  function setNumbers(on) {
+    state.numbersOn = !!on;
+    ensureHost();
+    if (state.numbersOn) showNumberHover(null);
+    renderNumberTags();
     if (isTop && state.panelOpen) renderPanel(false);
     syncUi();
     updateDebug();
@@ -1964,7 +2456,7 @@
     try {
       chrome.runtime.sendMessage({
         type: "ui-state",
-        patch: { annotateOn: state.annotateOn, panelOpen: state.panelOpen, inspectOn: state.inspectOn }
+        patch: { annotateOn: state.annotateOn, panelOpen: state.panelOpen, inspectOn: state.inspectOn, numbersOn: state.numbersOn }
       }, function () { void chrome.runtime.lastError; });
     } catch (_) {}
   }
@@ -1973,8 +2465,10 @@
     state.records = [];
     state.mappings.clear();
     state.selectedId = null;
+    state.fieldHits = [];
     state.ctxOpenedAt = 0;
     hideCtx(true);
+    renderNumberTags();
     state.matchTimers.forEach(function (timers) { timers.forEach(clearTimeout); });
     state.matchTimers.clear();
     state.matchUntil.clear();
@@ -1993,6 +2487,7 @@
       annotateOn: state.annotateOn,
       panelOpen: state.panelOpen,
       inspectOn: state.inspectOn,
+      numbersOn: state.numbersOn,
       count: state.records.length,
       mapped: state.records.filter(function (r) { return liveContainers(r.id).length > 0; }).length,
       records: state.records
@@ -2009,17 +2504,56 @@
       else if (cmd === "toggle-panel") setPanel(!state.panelOpen);
       else if (cmd === "set-inspect") setInspect(!!message.payload);
       else if (cmd === "toggle-inspect") setInspect(!state.inspectOn);
+      else if (cmd === "set-numbers") setNumbers(!!message.payload);
+      else if (cmd === "toggle-numbers") setNumbers(!state.numbersOn);
       else if (cmd === "clear") clearAll();
       else if (cmd === "get-state") {
         sendResponse(getPublicState());
         return true;
       }
-      sendResponse({ ok: true, annotateOn: state.annotateOn, panelOpen: state.panelOpen, inspectOn: state.inspectOn });
+      sendResponse({ ok: true, annotateOn: state.annotateOn, panelOpen: state.panelOpen, inspectOn: state.inspectOn, numbersOn: state.numbersOn });
     } catch (err) {
       try { sendResponse({ ok: false, error: String(err) }); } catch (_) {}
     }
     return false;
   });
+
+  function cssEscapeId(value) {
+    return String(value).replace(/([^a-zA-Z0-9_-])/g, function (ch) { return "\\" + ch; });
+  }
+
+  function cssPath(el) {
+    try {
+      if (!el || el.nodeType !== 1) return "";
+      if (el.id) return "#" + cssEscapeId(el.id);
+      const parts = [];
+      let n = el;
+      while (n && n.nodeType === 1 && n !== document.body && n !== document.documentElement) {
+        if (n.id) {
+          parts.unshift("#" + cssEscapeId(n.id));
+          break;
+        }
+        let sel = n.tagName.toLowerCase();
+        const parent = n.parentElement;
+        if (parent) {
+          let count = 0;
+          let index = 0;
+          for (let i = 0; i < parent.children.length; i++) {
+            if (parent.children[i].tagName === n.tagName) {
+              count++;
+              if (parent.children[i] === n) index = count;
+            }
+          }
+          if (count > 1) sel += ":nth-of-type(" + index + ")";
+        }
+        parts.unshift(sel);
+        n = n.parentElement;
+      }
+      return parts.join(" > ");
+    } catch (_) {
+      return "";
+    }
+  }
 
   function updateDebug() {
     try {
@@ -2035,13 +2569,24 @@
           path: pathnameOnly(r.url),
           status: r.status,
           regionCount: cons.length,
-          reasons: m ? Array.from(new Set(m.containers.map(function (c) { return c.reason; }))) : []
+          reasons: m ? Array.from(new Set(m.containers.map(function (c) { return c.reason; }))) : [],
+          regions: cons.map(function (c) {
+            return {
+              selector: cssPath(c.el),
+              confidence: c.confidence || 0,
+              reason: c.reason || ""
+            };
+          }),
+          fields: state.fieldHits.filter(function (h) { return h.recordId === r.id && h.numeric; }).map(function (h) {
+            return { path: h.path, text: h.text, selector: cssPath(h.el) };
+          })
         };
       });
       host.setAttribute("data-locus-count", String(state.records.length));
       host.setAttribute("data-locus-annotate", state.annotateOn ? "1" : "0");
       host.setAttribute("data-locus-panel", state.panelOpen ? "1" : "0");
       host.setAttribute("data-locus-inspect", state.inspectOn ? "1" : "0");
+      host.setAttribute("data-locus-numbers", state.numbersOn ? "1" : "0");
       host.setAttribute("data-locus-mapped", String(summary.filter(function (s) { return s.regionCount > 0; }).length));
       host.setAttribute("data-locus-debug", JSON.stringify(summary));
     } catch (_) {}

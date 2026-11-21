@@ -244,6 +244,11 @@ def main() -> int:
                 if recs:
                     check(f"{label}_data_or_timing", bool(recs[0].get("reasons")), str(recs[0].get("reasons")))
 
+            demo_score = page.evaluate("() => window.__locusScore()")
+            print("demo score", json.dumps(demo_score, ensure_ascii=False))
+            check("demo_precision", demo_score.get("precision", 0) >= 0.9, json.dumps(demo_score, ensure_ascii=False))
+            check("demo_recall", demo_score.get("recall", 0) >= 0.9, json.dumps(demo_score, ensure_ascii=False))
+
             def enable_ui(cmd, attr, value="1"):
                 page.keyboard.press("Alt+Shift+R" if cmd == "set-annotate" else "Alt+Shift+P")
                 try:
@@ -327,6 +332,50 @@ def main() -> int:
                 and "  " in copied_result,
                 copied_result[:500],
             )
+            page.evaluate("() => window.postMessage({type:'__LOCUS_CMD_V1__', cmd:'set-numbers', payload:true}, '*')")
+            page.wait_for_function(
+                "() => document.querySelector('locus-root')?.getAttribute('data-locus-numbers') === '1'",
+                timeout=4000,
+            )
+            time.sleep(0.4)
+            number_tags = page.locator("locus-root .num-tag")
+            check("number_labels_visible", number_tags.count() >= 3, f"tags={number_tags.count()}")
+            active_label = page.locator("locus-root .num-tag", has_text="data.activeUsers")
+            active_text = active_label.first.inner_text() if active_label.count() else ""
+            check("number_label_active_users", "data.activeUsers" in active_text and "/api/stats" in active_text, active_text)
+            revenue_label = page.locator("locus-root .num-tag", has_text="data.revenue")
+            revenue_text = revenue_label.first.inner_text() if revenue_label.count() else ""
+            check("number_label_revenue", "data.revenue" in revenue_text and "/api/stats" in revenue_text, revenue_text)
+            page.evaluate(
+                """() => {
+                  const t = document.querySelector('locus-root')?.shadowRoot?.querySelector('.toast');
+                  if (t) t.hidden = true;
+                }"""
+            )
+            page.mouse.move(24, 24)
+            time.sleep(0.3)
+            page.screenshot(path=str(SHOT / "number-fields.png"), full_page=False)
+            print("wrote", SHOT / "number-fields.png")
+
+            stat_value = page.locator("#stats .value", has_text="48,291").first
+            stat_box = stat_value.bounding_box()
+            page.mouse.click(stat_box["x"] + stat_box["width"] / 2, stat_box["y"] + stat_box["height"] / 2, button="right")
+            field_btn = page.locator("locus-root .ctx button", has_text="复制字段路径")
+            field_btn.wait_for(state="visible", timeout=4000)
+            fbox = field_btn.bounding_box()
+            page.evaluate(
+                """() => {
+                  const t = document.querySelector('locus-root')?.shadowRoot?.querySelector('.toast');
+                  if (t) t.hidden = true;
+                }"""
+            )
+            page.mouse.click(fbox["x"] + fbox["width"] / 2, fbox["y"] + fbox["height"] / 2)
+            page.locator("locus-root .toast").wait_for(state="visible", timeout=3000)
+            copied_field = read_clipboard(page).strip()
+            check("copied_field_path", copied_field == "data.activeUsers", copied_field)
+            check("copied_field_toast", "已复制字段路径" in page.locator("locus-root .toast").inner_text(), "")
+            page.evaluate("() => window.postMessage({type:'__LOCUS_CMD_V1__', cmd:'set-numbers', payload:false}, '*')")
+            page.keyboard.press("Escape")
             time.sleep(1.7)
             page.mouse.move(24, 24)
             time.sleep(0.25)
@@ -347,6 +396,13 @@ def main() -> int:
                 time.sleep(0.5)
             page.screenshot(path=str(SHOT / "request-details.png"), full_page=False)
             print("wrote", SHOT / "request-details.png")
+
+            stats_row = page.locator("locus-root").locator(".row").filter(has_text="/api/stats")
+            if stats_row.count():
+                stats_row.first.click()
+                time.sleep(0.4)
+            detail_text = page.locator("locus-root .details").inner_text()
+            check("details_include_field_path", "data.activeUsers" in detail_text and "48,291" in detail_text, detail_text[:500])
 
             stats_tab = page.locator("locus-root").locator('button[data-view="stats"]')
             if stats_tab.count():
@@ -414,6 +470,24 @@ def main() -> int:
             picked_menu = page.locator("locus-root .ctx").inner_text()
             check("context_menu_inspect_pick", "/api/users" in picked_menu and "复制请求地址" in picked_menu, picked_menu)
             page.keyboard.press("Escape")
+
+            page.goto(BASE + "/eval.html", wait_until="domcontentloaded")
+            page.wait_for_function("() => window.__evalLoaded === true", timeout=20000)
+            time.sleep(3.2)
+            eval_score = page.evaluate("() => window.__locusScore()")
+            print("eval score", json.dumps(eval_score, ensure_ascii=False))
+            check("eval_precision", eval_score.get("precision", 0) >= 0.9, json.dumps(eval_score, ensure_ascii=False))
+            check("eval_recall", eval_score.get("recall", 0) >= 0.9, json.dumps(eval_score, ensure_ascii=False))
+            baseline = {
+                "matcher": "before",
+                "note": "同一评测页上，改匹配算法之前测得的结果。",
+                "demo": {"precision": 1.0, "recall": 1.0, "tp": 3, "fp": 0, "fn": 0, "predictions": 3},
+                "eval": {"precision": 0.273, "recall": 0.429, "tp": 3, "fp": 8, "fn": 4, "predictions": 11},
+            }
+            (SHOT / "eval-report.json").write_text(
+                json.dumps({"baseline": baseline, "after": {"demo": demo_score, "eval": eval_score}}, ensure_ascii=False, indent=2),
+                encoding="utf-8",
+            )
 
             # Sanity-check a public site: hook must not break fetch, page must stay usable.
             pub = context.new_page()
