@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -515,6 +516,57 @@ def main() -> int:
                 time.sleep(0.3)
                 page.screenshot(path=str(SHOT / "stats-view.png"), full_page=False)
                 print("wrote", SHOT / "stats-view.png")
+
+            page.locator("locus-root").locator('button[data-view="list"]').click()
+            page.evaluate(
+                """async () => {
+                  await Promise.all([
+                    fetch('/api/slow?ms=40'),
+                    fetch('/api/slow?ms=800')
+                  ]);
+                }"""
+            )
+            page.wait_for_function(
+                """() => {
+                  const root = document.querySelector('locus-root')?.shadowRoot;
+                  const text = root ? root.querySelector('[data-role=list]')?.innerText || '' : '';
+                  return text.includes('ms=40') && text.includes('ms=800');
+                }""",
+                timeout=8000,
+            )
+            page.locator("locus-root").locator('button[data-dur="500"]').click()
+            page.wait_for_function(
+                """() => document.querySelector('locus-root')?.getAttribute('data-locus-min-ms') === '500'""",
+                timeout=4000,
+            )
+            visible = page.locator("locus-root .row .url").all_inner_texts()
+            check("duration_hides_fast", not any("ms=40" in t for t in visible), str(visible))
+            check("duration_shows_slow", any("ms=800" in t for t in visible), str(visible))
+            count_text = page.locator("locus-root [data-role=counts]").inner_text()
+            shown, total = [int(n) for n in re.findall(r"\d+", count_text)][:2]
+            check("duration_count", count_text.startswith("显示 ") and shown == len(visible) and shown < total, count_text)
+            page.mouse.move(24, 72)
+            page.wait_for_timeout(250)
+            page.screenshot(path=str(SHOT / "duration-filter.png"), full_page=False)
+            print("wrote", SHOT / "duration-filter.png")
+
+            page.reload(wait_until="domcontentloaded")
+            page.wait_for_function("() => window.__demoLoaded === true", timeout=15000)
+            page.wait_for_function(
+                """() => document.querySelector('locus-root')?.getAttribute('data-locus-min-ms') === '500'""",
+                timeout=5000,
+            )
+            page.evaluate("() => window.postMessage({type:'__LOCUS_CMD_V1__', cmd:'set-panel', payload:true}, '*')")
+            page.wait_for_function(
+                """() => document.querySelector('locus-root')?.shadowRoot?.querySelector('[data-role=duration]')?.value === '500'""",
+                timeout=5000,
+            )
+            check("duration_persisted", True, "500")
+            page.locator("locus-root").locator('button[data-dur="0"]').click()
+            page.wait_for_function(
+                """() => document.querySelector('locus-root')?.getAttribute('data-locus-min-ms') === '0'""",
+                timeout=4000,
+            )
 
             check("test_page_no_js_error", not errors, str(errors))
 

@@ -59,7 +59,7 @@
     urlRules: { keepQuery: true, rules: [] },
     selectedId: null,
     view: "list",
-    filters: { q: "", method: "", status: "" },
+    filters: { q: "", method: "", status: "", minDuration: 0 },
     host: null,
     uiBound: false,
     matchTimers: new Map(),
@@ -1130,6 +1130,26 @@
 .toolbar input[type="search"]:focus, .toolbar select:focus { border-color: var(--accent); }
 .toolbar select { padding: 0 6px; }
 .toolrow { padding-top: 0; }
+.durbar {
+  display: flex; gap: 6px; align-items: center; flex-wrap: wrap;
+  padding: 0 10px 8px; background: var(--surface); border-bottom: 1px solid var(--line);
+}
+.durbar input[type="number"] {
+  width: 124px; height: 28px; border-radius: 8px; border: 1px solid var(--line);
+  background: var(--sunken); color: var(--ink); font: inherit; font-size: 12px; padding: 0 8px;
+}
+.durbar input[type="number"]:focus { outline: none; border-color: var(--accent); }
+.durbar input[type="number"]::-webkit-outer-spin-button,
+.durbar input[type="number"]::-webkit-inner-spin-button { appearance: none; margin: 0; }
+.presets { display: flex; gap: 4px; flex-wrap: wrap; }
+.presets button {
+  appearance: none; height: 26px; padding: 0 8px; border-radius: 999px;
+  border: 1px solid var(--line); background: transparent; color: var(--muted);
+  font: inherit; font-size: 11px; cursor: pointer;
+  transition: background .12s ease, color .12s ease, border-color .12s ease;
+}
+.presets button:hover { color: var(--ink); background: rgba(255,255,255,.06); }
+.presets button.on { background: rgba(232,93,4,.22); color: #ffc09a; border-color: rgba(232,93,4,.5); }
 .tabs { display: flex; background: var(--sunken); border-radius: 9px; padding: 2px; border: 1px solid var(--line); }
 .tabs button {
   appearance: none; border: 0; background: transparent; color: var(--muted);
@@ -1527,6 +1547,33 @@
 
   /* -------------------- panel -------------------- */
 
+  function minDurationMs() {
+    const n = Number(state.filters.minDuration);
+    if (!isFinite(n) || n <= 0) return 0;
+    return n;
+  }
+
+  function setMinDuration(ms) {
+    const n = Number(ms);
+    state.filters.minDuration = isFinite(n) && n > 0 ? n : 0;
+    try {
+      chrome.storage.local.set({ minDurationMs: state.filters.minDuration }, function () {
+        void chrome.runtime.lastError;
+      });
+    } catch (_) {}
+    if (isTop && state.panelOpen) renderPanel(false);
+    updateDebug();
+  }
+
+  function passesDuration(record) {
+    const min = minDurationMs();
+    if (!min) return true;
+    if (!record || record.pending) return false;
+    const duration = Number(record.duration);
+    if (!isFinite(duration)) return false;
+    return duration > min;
+  }
+
   function filteredRecords() {
     const q = (state.filters.q || "").trim().toLowerCase();
     const method = state.filters.method;
@@ -1539,6 +1586,7 @@
       if (status === "4xx" && sc !== "s4") return false;
       if (status === "5xx" && sc !== "s5") return false;
       if (status === "fail" && sc !== "fail" && sc !== "s4" && sc !== "s5") return false;
+      if (!passesDuration(r)) return false;
       if (!q) return true;
       const blob = ((r.method || "") + " " + (r.url || "") + " " + (r.requestBody || "") + " " + (r.status || "")).toLowerCase();
       return blob.indexOf(q) !== -1;
@@ -1799,6 +1847,16 @@
         '<select data-role="method" title="按方法筛选"><option value="">方法</option><option>GET</option><option>POST</option><option>PUT</option><option>PATCH</option><option>DELETE</option></select>' +
         '<select data-role="status" title="按状态筛选"><option value="">状态</option><option value="2xx">2xx</option><option value="3xx">3xx</option><option value="4xx">4xx</option><option value="5xx">5xx</option><option value="fail">失败</option></select>' +
       "</div>" +
+      '<div class="durbar">' +
+        '<input type="number" min="0" step="1" inputmode="numeric" data-role="duration" placeholder="最小耗时 ms" title="只显示耗时大于该值的请求，留空表示不限" />' +
+        '<div class="presets">' +
+          '<button type="button" data-dur="0">不限</button>' +
+          '<button type="button" data-dur="200">&gt;200ms</button>' +
+          '<button type="button" data-dur="500">&gt;500ms</button>' +
+          '<button type="button" data-dur="1000">&gt;1s</button>' +
+          '<button type="button" data-dur="3000">&gt;3s</button>' +
+        "</div>" +
+      "</div>" +
       '<div class="toolrow">' +
         '<div class="tabs"><button type="button" data-view="list" class="on">列表</button><button type="button" data-view="stats">统计</button></div>' +
         '<div class="actions">' +
@@ -1872,13 +1930,16 @@
       if (t.dataset.role === "search") {
         state.filters.q = t.value;
         renderPanel(false);
+      } else if (t.dataset.role === "duration") {
+        setMinDuration(t.value === "" ? 0 : t.value);
       }
     });
     panel.addEventListener("change", function (e) {
       const t = e.target;
       if (t.dataset.role === "method") state.filters.method = t.value;
       if (t.dataset.role === "status") state.filters.status = t.value;
-      renderPanel(false);
+      if (t.dataset.role === "duration") setMinDuration(t.value === "" ? 0 : t.value);
+      else renderPanel(false);
     });
     panel.addEventListener("click", function (e) {
       const btn = e.target.closest("button");
@@ -1903,6 +1964,10 @@
         if (view) {
           state.view = view;
           renderPanel(false);
+          return;
+        }
+        if (btn.dataset.dur != null) {
+          setMinDuration(btn.dataset.dur);
           return;
         }
         if (act === "close") { setPanel(false); return; }
@@ -1962,7 +2027,8 @@
     const recs = filteredRecords();
     const counts = shadow().querySelector("[data-role=counts]");
     const mapped = state.records.filter(function (r) { return liveContainers(r.id).length > 0; }).length;
-    counts.textContent = state.records.length + " 条 · " + mapped + " 已标注";
+    if (minDurationMs() > 0) counts.textContent = "显示 " + recs.length + " / " + state.records.length;
+    else counts.textContent = state.records.length + " 条 · " + mapped + " 已标注";
 
     const listEl = shadow().querySelector("[data-role=list]");
     const statsEl = shadow().querySelector("[data-role=stats]");
@@ -1985,10 +2051,19 @@
     if (search && search !== shadow().activeElement) search.value = state.filters.q;
     if (method) method.value = state.filters.method;
     if (status) status.value = state.filters.status;
+    const durationInput = shadow().querySelector("[data-role=duration]");
+    if (durationInput && durationInput !== shadow().activeElement) {
+      durationInput.value = minDurationMs() > 0 ? String(minDurationMs()) : "";
+    }
+    shadow().querySelectorAll("[data-dur]").forEach(function (btn) {
+      btn.classList.toggle("on", Number(btn.dataset.dur) === minDurationMs());
+    });
 
     if (!showStats) {
       if (!recs.length) {
-        listEl.innerHTML = '<div class="empty"><strong>还没有请求</strong><p>与页面交互后，fetch 和 XHR 会列在这里。</p></div>';
+        listEl.innerHTML = state.records.length
+          ? '<div class="empty"><strong>没有超过该耗时的请求</strong><p>把最小耗时调低，或选「不限」。</p></div>'
+          : '<div class="empty"><strong>还没有请求</strong><p>与页面交互后，fetch 和 XHR 会列在这里。</p></div>';
       } else {
         listEl.innerHTML = recs.map(function (r) {
           const sc = statusClass(r.status, r.error);
@@ -2000,11 +2075,13 @@
             '<span class="dur">' + esc(String(r.duration || 0)) + "ms</span></div>";
         }).join("");
       }
-      const selected = state.records.find(function (r) { return r.id === state.selectedId; }) || recs[0] || null;
-      if (selected && !state.selectedId) state.selectedId = selected.id;
+      let selected = recs.find(function (r) { return r.id === state.selectedId; }) || null;
+      if (!selected) selected = recs[0] || null;
+      state.selectedId = selected ? selected.id : null;
       detailsEl.innerHTML = renderDetails(selected);
     } else {
-      const groups = groupStats(state.filters.q || state.filters.method || state.filters.status ? recs : state.records.slice().reverse());
+      const filtering = !!(state.filters.q || state.filters.method || state.filters.status || minDurationMs() > 0);
+      const groups = groupStats(filtering ? recs : state.records.slice().reverse());
       if (!groups.length) {
         statsEl.innerHTML = '<div class="empty"><strong>还没有统计</strong><p>有请求之后，这里会按接口汇总次数和耗时。</p></div>';
       } else {
@@ -2621,6 +2698,7 @@
       host.setAttribute("data-locus-panel", state.panelOpen ? "1" : "0");
       host.setAttribute("data-locus-inspect", state.inspectOn ? "1" : "0");
       host.setAttribute("data-locus-numbers", state.numbersOn ? "1" : "0");
+      host.setAttribute("data-locus-min-ms", String(minDurationMs()));
       host.setAttribute("data-locus-mapped", String(summary.filter(function (s) { return s.regionCount > 0; }).length));
       host.setAttribute("data-locus-debug", JSON.stringify(summary));
     } catch (_) {}
@@ -2631,6 +2709,18 @@
     const shown = displayUrl(full);
     if (shown && shown !== full) return shown;
     return urlPath(full);
+  }
+
+  function loadMinDuration() {
+    try {
+      chrome.storage.local.get("minDurationMs", function (data) {
+        void chrome.runtime.lastError;
+        const n = Number(data && data.minDurationMs);
+        state.filters.minDuration = isFinite(n) && n > 0 ? n : 0;
+        if (isTop && state.panelOpen) renderPanel(false);
+        updateDebug();
+      });
+    } catch (_) {}
   }
 
   function loadUrlRules() {
@@ -2654,6 +2744,7 @@
     bindWindowSignals();
     bindContextMenu();
     loadUrlRules();
+    loadMinDuration();
     updateDebug();
   }
 

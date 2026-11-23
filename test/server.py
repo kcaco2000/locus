@@ -2,6 +2,7 @@
 """Local demo server: static test page + a few JSON APIs."""
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import parse_qs, urlparse
 import json
 import time
 import os
@@ -109,8 +110,23 @@ class Handler(SimpleHTTPRequestHandler):
         self.send_header("Access-Control-Allow-Headers", "Content-Type, X-Demo-Token")
         self.end_headers()
 
+    def requested_delay(self, default=0.05):
+        parsed = urlparse(self.path)
+        qs = parse_qs(parsed.query)
+        try:
+            if "ms" in qs:
+                return max(0.0, min(float(qs["ms"][0]) / 1000.0, 8.0))
+            if "delay" in qs:
+                return max(0.0, min(float(qs["delay"][0]), 8.0))
+        except Exception:
+            return default
+        return default
+
     def do_GET(self):
         path = self.path.split("?", 1)[0]
+        if path == "/api/slow":
+            waited = self.requested_delay(0.6)
+            return self._json({"ok": True, "delayMs": round(waited * 1000), "label": "slow-probe"}, delay=waited)
         if path == "/api/users":
             return self._json({"users": USERS}, delay=0.15)
         if path == "/api/stats":
