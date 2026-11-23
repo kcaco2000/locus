@@ -27,17 +27,22 @@
       <span>请求面板</span>
       <em>列表、统计和请求详情</em>
     </label>
-    <label class="switch">
-      <input type="checkbox" id="numbers" />
-      <span>数字取值</span>
-      <em>标出数字来自哪个字段</em>
+    <label class="field-mode">
+      <span>字段显示</span>
+      <select id="field-mode" disabled>
+        <option value="off">关闭</option>
+        <option value="card" selected>卡片</option>
+        <option value="column">列头</option>
+      </select>
     </label>
   </div>
+  <p id="field-mode-error" class="hint" role="status"></p>
   <div class="actions">
     <button type="button" id="url-rules" class="primary">地址截断设置</button>
     <button type="button" id="clear" class="quiet">清空本页记录</button>
   </div>
   <footer id="version" class="foot"></footer>
+  <script src="../src/field-mode.js"></script>
   <script src="popup.js"></script>
 </body>
 </html>

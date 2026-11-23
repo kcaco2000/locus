@@ -114,6 +114,196 @@ def read_clipboard(page):
     )
 
 
+def set_field_mode(page, mode):
+    panel = page.locator("locus-root .panel")
+    already_open = panel.is_visible()
+    if not already_open:
+        page.evaluate("() => window.postMessage({type:'__LOCUS_CMD_V1__', cmd:'set-panel', payload:true}, '*')")
+    selector = panel.locator("[data-role=field-mode]")
+    selector.wait_for()
+    if selector.input_value() != mode:
+        selector.click()
+        selector.locator(f"option[value={mode}]").click()
+    wait_field_mode(page, mode)
+    if not already_open:
+        panel.locator("[data-act=close]").click()
+
+
+def wait_field_mode(page, mode):
+    page.wait_for_function(
+        "(mode) => document.querySelector('locus-root')?.dataset.locusFieldMode === mode",
+        arg=mode,
+        timeout=4000,
+    )
+
+
+def move_to_center(page, locator):
+    box = locator.bounding_box()
+    page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+    return box
+
+
+def exercise_field_display(context, page, check):
+    allow_clipboard(context, page)
+    cell = page.locator("#main-body tr").first.locator("[data-k=birthday]")
+    card = page.locator("locus-root .field-card")
+    outline = page.locator("locus-root .field-outline")
+    chips = page.locator("locus-root .field-column-chip")
+    status = page.locator("locus-root .field-column-status")
+    highlights = page.locator("locus-root .field-column-highlight")
+    request_count = page.locator("locus-root").get_attribute("data-locus-count")
+    check("field_card_default", page.locator("locus-root").get_attribute("data-locus-field-mode") == "card", "")
+    check("field_card_idle", card.count() == 0 and chips.count() == 0 and status.count() == 0, "")
+
+    page.locator("#keyword").focus()
+    cell_rect = move_to_center(page, cell)
+    card.wait_for(state="visible")
+    card_rect = card.bounding_box()
+    expected_path = "data.records[0].birthday"
+    check("field_card_below_cell", card_rect["y"] >= cell_rect["y"] + cell_rect["height"], str(card_rect))
+    check("field_card_highlights_cell", outline.bounding_box() == cell_rect, str(outline.bounding_box()))
+    check("field_card_concrete_path", card.locator(".field-path").inner_text() == expected_path, card.inner_text())
+    request_line = card.locator(".field-request").inner_text()
+    check("field_card_request_and_value", "GET" in request_line and "/api/children/search" in request_line
+          and card.locator(".field-value").inner_text() == "= " + json.dumps(cell.inner_text(), ensure_ascii=False), request_line)
+    check("field_card_preserves_focus", page.evaluate("() => document.activeElement.id === 'keyword'"), "")
+
+    page.evaluate("() => { window.fieldClicks = 0; document.addEventListener('click', () => window.fieldClicks++); }")
+    move_to_center(page, card.locator(".field-copy"))
+    page.wait_for_timeout(350)
+    check("field_card_stays_open_on_enter", card.is_visible(), "")
+    card.locator(".field-copy").click()
+    card.get_by_text("已复制", exact=True).wait_for()
+    check("field_card_copy", read_clipboard(page) == expected_path, read_clipboard(page))
+    check("field_card_click_isolated", page.evaluate("() => window.fieldClicks === 0 && document.activeElement.id === 'keyword'"), "")
+    page.screenshot(path=str(SHOT / "field-card.png"), full_page=False)
+    page.mouse.move(16, 16)
+    card.wait_for(state="detached")
+    check("field_card_cleans_up", outline.count() == 0, "")
+
+    # Scroll an anchored card, force a flip, then scroll the anchor out of view.
+    page.evaluate("() => { document.body.style.paddingTop = '400px'; document.body.style.paddingBottom = '800px'; }")
+    page.set_viewport_size({"width": 1440, "height": 580})
+    cell_rect = move_to_center(page, cell)
+    card.wait_for(state="visible")
+    card_rect = card.bounding_box()
+    check("field_card_flips_inside_viewport", card_rect["y"] >= 8
+          and card_rect["y"] + card_rect["height"] < cell_rect["y"]
+          and card_rect["x"] >= 8 and card_rect["x"] + card_rect["width"] <= 1432, str(card_rect))
+    page.evaluate("() => window.scrollBy(0, 35)")
+    page.wait_for_function(
+        """(top) => document.querySelector('locus-root').shadowRoot.querySelector('.field-outline')
+            ?.getBoundingClientRect().top < top - 30""",
+        arg=cell_rect["y"],
+    )
+    page.evaluate("() => window.scrollBy(0, 650)")
+    card.wait_for(state="detached")
+    check("field_card_closes_offscreen", outline.count() == 0, "")
+    page.evaluate("() => { document.body.style.paddingTop = ''; document.body.style.paddingBottom = ''; window.scrollTo(0, 0); }")
+    page.set_viewport_size({"width": 1440, "height": 900})
+
+    popup = context.new_page()
+    try:
+        popup.goto(f"chrome-extension://{context._ra_extension_id}/popup/popup.html")
+        popup_mode = popup.locator("#field-mode")
+        popup.wait_for_function("() => !document.querySelector('#field-mode').disabled")
+        check("field_mode_popup_default", popup_mode.input_value() == "card", popup_mode.input_value())
+        check("field_mode_popup_version", popup.locator("#version").inner_text() == "版本 1.7.0", "")
+
+        popup_mode.select_option("off")
+        wait_field_mode(page, "off")
+        page.bring_to_front()
+        page.evaluate("() => window.postMessage({type:'__LOCUS_CMD_V1__', cmd:'set-annotate', payload:true}, '*')")
+        page.locator("locus-root .overlays .box").first.wait_for()
+        move_to_center(page, cell)
+        check("field_mode_off_keeps_regions", card.count() == 0 and chips.count() == 0 and status.count() == 0
+              and page.locator("locus-root .overlays .box").count() > 0, "")
+
+        before = cell.bounding_box()
+        header = page.locator(".el-table__header th").get_by_text("出生日期", exact=True)
+        header_box = header.bounding_box()
+        set_field_mode(page, "column")
+        birthday_chip = chips.get_by_text("birthday", exact=True)
+        birthday_chip.wait_for()
+        chip_box = birthday_chip.bounding_box()
+        check("field_column_chip_at_header", chip_box["x"] >= header_box["x"]
+              and chip_box["x"] + chip_box["width"] <= header_box["x"] + header_box["width"] + 1
+              and chip_box["y"] < header_box["y"] + header_box["height"] / 2, str(chip_box))
+        check("field_column_one_chip_per_column", birthday_chip.count() == 1 and cell.bounding_box() == before, "")
+        popup.wait_for_function("() => document.querySelector('#field-mode').value === 'column'")
+        check("field_mode_toolbar_syncs_popup", popup_mode.input_value() == "column", "")
+
+        page.mouse.move(16, 16)
+        move_to_center(page, header)
+        status.wait_for()
+        check("field_column_header_status", status.locator(".field-path").inner_text() == "data.records[].birthday"
+              and status.locator(".field-copy").count() == 0, status.inner_text())
+        last_cell = page.locator("#main-body tr").last.locator("[data-k=birthday]")
+        band = page.locator("locus-root .body-column")
+        band.first.wait_for()
+        band_box = band.first.bounding_box()
+        last_box = last_cell.bounding_box()
+        check("field_column_highlights_all_rows", band_box["y"] <= before["y"]
+              and band_box["y"] + band_box["height"] >= last_box["y"] + last_box["height"] - 1, str(band_box))
+
+        fixed_cell = page.locator("#fixed-body tr").first.locator("[data-k=childName]")
+        move_to_center(page, fixed_cell)
+        check("field_column_fixed_copy_mapping",
+              status.locator(".field-path").inner_text() == "data.records[0].childName", status.inner_text())
+
+        move_to_center(page, cell)
+        check("field_column_cell_status", status.locator(".field-path").inner_text() == expected_path
+              and "/api/children/search" in status.inner_text() and cell.inner_text() in status.inner_text()
+              and card.count() == 0, status.inner_text())
+        table_box = page.locator("#record-table .el-table").bounding_box()
+        check("field_column_status_at_table_bottom", status.bounding_box()["y"] >= table_box["y"] + table_box["height"], "")
+        move_to_center(page, status.locator(".field-copy"))
+        page.wait_for_timeout(350)
+        check("field_column_status_stays_open_on_enter", status.is_visible(), "")
+        status.locator(".field-copy").click()
+        status.get_by_text("已复制", exact=True).wait_for()
+        check("field_column_copies_concrete_path", read_clipboard(page) == expected_path, "")
+        page.screenshot(path=str(SHOT / "table-after.png"), full_page=False)
+        status_top = status.bounding_box()["y"]
+        page.evaluate("() => { document.body.style.paddingBottom = '800px'; window.scrollBy(0, 30); }")
+        page.wait_for_function(
+            """(top) => document.querySelector('locus-root').shadowRoot.querySelector('.field-column-status')
+                ?.getBoundingClientRect().top < top - 25""",
+            arg=status_top,
+        )
+        check("field_column_status_follows_table_scroll", True, "")
+        page.mouse.move(16, 16)
+        status.wait_for(state="detached")
+        check("field_column_highlight_cleans_up", highlights.count() == 0, "")
+        page.evaluate("() => { document.body.style.paddingBottom = ''; window.scrollTo(0, 0); }")
+
+        page.evaluate("""() => {
+            for (const cell of document.querySelectorAll('#main-body td')) cell.textContent = '前端替换值';
+        }""")
+        popup_mode.select_option("card")
+        wait_field_mode(page, "card")
+        popup_mode.select_option("column")
+        wait_field_mode(page, "column")
+        check("field_mode_rescans_without_refetch", page.locator("locus-root").get_attribute("data-locus-count") == request_count, "")
+        move_to_center(page, cell)
+        check("field_mode_drops_stale_table_hits", chips.get_by_text("birthday", exact=True).count() == 0 and status.count() == 0, "")
+
+        page.reload(wait_until="domcontentloaded")
+        page.wait_for_function("() => window.__tableLoaded === true")
+        wait_field_mode(page, "column")
+        check("field_mode_survives_reload", True, "")
+        popup_mode.select_option("card")
+        wait_field_mode(page, "card")
+        context.service_workers[0].evaluate("() => chrome.storage.local.set({fieldMode:'badge'})")
+        wait_field_mode(page, "column")
+        popup.wait_for_function("() => document.querySelector('#field-mode').value === 'column'")
+        check("field_mode_legacy_badge_becomes_column", popup_mode.input_value() == "column", "")
+        popup_mode.select_option("card")
+        wait_field_mode(page, "card")
+    finally:
+        popup.close()
+
+
 EXAMPLE_URL = "https://skcados-test.iktapp.com/adosadminfront/apis/dashboard/config/overview"
 
 
@@ -437,32 +627,24 @@ def main() -> int:
                 and "  " in copied_result,
                 copied_result[:500],
             )
-            page.evaluate("() => window.postMessage({type:'__LOCUS_CMD_V1__', cmd:'set-numbers', payload:true}, '*')")
-            page.wait_for_function(
-                "() => document.querySelector('locus-root')?.getAttribute('data-locus-numbers') === '1'",
-                timeout=4000,
-            )
-            time.sleep(0.4)
-            number_tags = page.locator("locus-root .num-tag")
-            check("number_labels_visible", number_tags.count() >= 3, f"tags={number_tags.count()}")
-            active_label = page.locator("locus-root .num-tag", has_text="data.activeUsers")
-            active_text = active_label.first.inner_text() if active_label.count() else ""
-            check("number_label_active_users", "data.activeUsers" in active_text and "/api/stats" in active_text, active_text)
-            revenue_label = page.locator("locus-root .num-tag", has_text="data.revenue")
-            revenue_text = revenue_label.first.inner_text() if revenue_label.count() else ""
-            check("number_label_revenue", "data.revenue" in revenue_text and "/api/stats" in revenue_text, revenue_text)
+            set_field_mode(page, "column")
             page.evaluate(
                 """() => {
                   const t = document.querySelector('locus-root')?.shadowRoot?.querySelector('.toast');
                   if (t) t.hidden = true;
                 }"""
             )
+            stat_value = page.locator("#stats .value", has_text="48,291").first
             page.mouse.move(24, 24)
-            time.sleep(0.3)
+            move_to_center(page, stat_value)
+            stat_card = page.locator("locus-root .field-card")
+            stat_card.wait_for()
+            check("field_column_keeps_non_table_detail", stat_card.locator(".field-path").inner_text() == "data.activeUsers"
+                  and page.locator("locus-root .field-column-chip").count() == 0
+                  and not page.locator("locus-root .tooltip").is_visible(), stat_card.inner_text())
             page.screenshot(path=str(SHOT / "number-fields.png"), full_page=False)
             print("wrote", SHOT / "number-fields.png")
 
-            stat_value = page.locator("#stats .value", has_text="48,291").first
             stat_box = stat_value.bounding_box()
             page.mouse.click(stat_box["x"] + stat_box["width"] / 2, stat_box["y"] + stat_box["height"] / 2, button="right")
             field_btn = page.locator("locus-root .ctx button", has_text="复制字段路径")
@@ -479,7 +661,7 @@ def main() -> int:
             copied_field = read_clipboard(page).strip()
             check("copied_field_path", copied_field == "data.activeUsers", copied_field)
             check("copied_field_toast", "已复制字段路径" in page.locator("locus-root .toast").inner_text(), "")
-            page.evaluate("() => window.postMessage({type:'__LOCUS_CMD_V1__', cmd:'set-numbers', payload:false}, '*')")
+            set_field_mode(page, "card")
             page.mouse.click(24, 24)
             time.sleep(1.7)
             page.mouse.move(24, 24)
@@ -835,11 +1017,21 @@ def main() -> int:
             check("copy_get_query_toast", "已复制" in page.locator("locus-root .toast").inner_text(), page.locator("locus-root .toast").inner_text())
 
             click_exact_url("/api/users?dept=lab&limit=3")
-            page.locator("locus-root button[data-act=copy-params]").click()
+            post_copy_button = page.locator("locus-root button[data-act=copy-params]")
+            post_copy_button.evaluate("""button => {
+              window.__copyButtonFlashed = false;
+              const observer = new MutationObserver(() => {
+                if (button.textContent.trim() !== '已复制') return;
+                window.__copyButtonFlashed = true;
+                observer.disconnect();
+              });
+              observer.observe(button, {childList: true});
+            }""")
+            post_copy_button.click()
             page.locator("locus-root .toast").wait_for(state="visible", timeout=3000)
             post_params = json.loads(read_clipboard(page))
             check("copy_post_json_body", post_params.get("source") == "demo" and post_params.get("include") == "profile", str(post_params))
-            check("copy_button_flash", page.locator("locus-root button[data-act=copy-params]").inner_text().strip() == "已复制", page.locator("locus-root button[data-act=copy-params]").inner_text())
+            check("copy_button_flash", page.evaluate("() => window.__copyButtonFlashed"), post_copy_button.inner_text())
 
             click_exact_url("/api/echo?kind=form")
             page.locator("locus-root button[data-act=copy-params]").click()
@@ -944,12 +1136,7 @@ def main() -> int:
             check("table_region_recall", table_region.get("recall") == 1, json.dumps(table_region, ensure_ascii=False))
             check("table_field_precision", table_fields.get("precision") == 1, json.dumps(table_fields, ensure_ascii=False))
             check("table_field_recall", table_fields.get("recall") == 1, json.dumps(table_fields, ensure_ascii=False))
-            page.evaluate("() => window.postMessage({type:'__LOCUS_CMD_V1__', cmd:'set-annotate', payload:true}, '*')")
-            page.evaluate("() => window.postMessage({type:'__LOCUS_CMD_V1__', cmd:'set-numbers', payload:true}, '*')")
-            page.evaluate("() => window.postMessage({type:'__LOCUS_CMD_V1__', cmd:'set-panel', payload:false}, '*')")
-            time.sleep(0.4)
-            page.screenshot(path=str(SHOT / "table-after.png"), full_page=False)
-            print("wrote", SHOT / "table-after.png")
+            exercise_field_display(context, page, check)
             baseline = {
                 "matcher": "before",
                 "note": "同一评测页上，改匹配算法之前测得的结果。",

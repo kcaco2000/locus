@@ -45,6 +45,15 @@ h1 { margin: 0; font-size: 16px; font-weight: 680; }
 .switch span { font-weight: 640; }
 .switch em { grid-column: 2; font-style: normal; color: #a39e93; font-size: 11px; }
 input[type="checkbox"] { accent-color: #e85d04; width: 14px; height: 14px; margin: 0; }
+.field-mode {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 10px 12px; border-top: 1px solid rgba(255,255,255,.08); font-weight: 640;
+}
+.field-mode select {
+  height: 28px; padding: 0 6px; border-radius: 7px; border: 1px solid rgba(255,255,255,.16);
+  background: #101218; color: #f4f1ea; font: inherit; font-weight: 400;
+}
+#field-mode-error { margin: 6px 0 0; }
 .actions { margin-top: 12px; display: flex; flex-direction: column; gap: 8px; }
 button {
   width: 100%; height: 34px; border-radius: 10px; cursor: pointer; font: inherit;

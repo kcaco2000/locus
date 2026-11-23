@@ -14,6 +14,7 @@
   const MAX_VALUES = 80;
   const HOST_TAG = "locus-root";
   const isTop = window === window.top;
+  const { LocusFieldMode } = globalThis;
 
   const PALETTE = [
     "#e85d04", "#0a9396", "#9b2226", "#5a189a", "#0077b6",
@@ -52,7 +53,7 @@
     mappings: new Map(),
     annotateOn: false,
     panelOpen: false,
-    numbersOn: false,
+    fieldMode: LocusFieldMode.DEFAULT,
     fieldHits: [],
     urlRules: { keepQuery: true, rules: [] },
     selectedId: null,
@@ -143,8 +144,6 @@
         else if (cmd === "toggle-annotate") setAnnotate(!state.annotateOn);
         else if (cmd === "set-panel") setPanel(!!data.payload);
         else if (cmd === "toggle-panel") setPanel(!state.panelOpen);
-        else if (cmd === "set-numbers") setNumbers(!!data.payload);
-        else if (cmd === "toggle-numbers") setNumbers(!state.numbersOn);
         else if (cmd === "clear") clearAll();
       }
     } catch (_) {}
@@ -395,7 +394,7 @@
       if (!el || !isVisible(el)) continue;
       const trimmed = node.nodeValue.replace(/\s+/g, " ").trim();
       if (!trimmed) continue;
-      out.push({ el: el, trimmed: trimmed, loose: parseLooseNumber(trimmed) });
+      out.push({ el: el, node: node, trimmed: trimmed, loose: parseLooseNumber(trimmed) });
     }
     return out;
   }
@@ -489,6 +488,8 @@
         recordId: recordId,
         path: h.field.path,
         text: h.text,
+        node: h.node,
+        matchedText: h.matchedText,
         raw: h.field.text,
         numeric: h.field.kind === "number",
         score: h.score
@@ -909,6 +910,8 @@
         el: infos[chosen].el,
         path: arrayPath + "[" + index + "]." + key,
         text: infos[chosen].text || infos[chosen].title,
+        matchedText: infos[chosen].text,
+        matchedTitle: infos[chosen].title,
         raw: String(value),
         numeric: typeof value === "number",
         score: lowInfoValue(value) ? 0.45 : 0.92
@@ -966,8 +969,8 @@
     return best;
   }
 
-  function dropInsideTable(recordId, tableEl) {
-    const m = state.mappings.get(recordId);
+  function dropInsideTable(recordId, tableEl, fieldsOnly) {
+    const m = fieldsOnly ? null : state.mappings.get(recordId);
     if (m) {
       m.containers = (m.containers || []).filter(function (c) {
         return !(c.el && overlaps(c.el, tableEl));
@@ -984,34 +987,28 @@
     });
   }
 
-  function applyTableClaim(claim) {
+  function applyTableClaim(claim, fieldsOnly) {
     const record = claim.record;
     const tableEl = claim.table;
-    const m = getMapping(record.id);
-    const kept = (m.containers || []).filter(function (c) {
-      return c.el && c.reason === "data" && !overlaps(c.el, tableEl);
-    }).map(function (c) { return { el: c.el, confidence: c.confidence || 0.8 }; });
-    kept.push({ el: tableEl, confidence: 0.94 });
-    setDataMapping(record, kept, claim.hits.map(function (h) { return h.raw; }));
+    if (!fieldsOnly) {
+      const m = getMapping(record.id);
+      const kept = (m.containers || []).filter(function (c) {
+        return c.el && c.reason === "data" && !overlaps(c.el, tableEl);
+      }).map(function (c) { return { el: c.el, confidence: c.confidence || 0.8 }; });
+      kept.push({ el: tableEl, confidence: 0.94 });
+      setDataMapping(record, kept, claim.hits.map(function (h) { return h.raw; }));
+    }
     state.fieldHits = state.fieldHits.filter(function (h) {
       if (h.recordId !== record.id) return true;
       return !(h.el && (tableEl === h.el || tableEl.contains(h.el)));
     });
     for (let i = 0; i < claim.hits.length; i++) {
       const h = claim.hits[i];
-      state.fieldHits.push({
-        el: h.el,
-        recordId: record.id,
-        path: h.path,
-        text: h.text,
-        raw: h.raw,
-        numeric: !!h.numeric,
-        score: h.score
-      });
+      state.fieldHits.push({ ...h, recordId: record.id });
     }
   }
 
-  function reconcileTables() {
+  function reconcileTables(fieldsOnly = false) {
     state.fieldHits = state.fieldHits.filter(function (h) { return h.el && h.el.isConnected; });
     const claims = [];
     for (let i = 0; i < state.records.length; i++) {
@@ -1035,24 +1032,23 @@
         return (b.completedAt || 0) - (a.completedAt || 0);
       });
       const winner = group[0];
-      applyTableClaim(winner);
+      applyTableClaim(winner, fieldsOnly);
       for (let r = 0; r < state.records.length; r++) {
         if (state.records[r].id === winner.record.id) continue;
-        dropInsideTable(state.records[r].id, winner.table);
+        dropInsideTable(state.records[r].id, winner.table, fieldsOnly);
       }
     }
   }
 
-  function matchRecord(record) {
+  function matchRecord(record, scan) {
     try {
     if (!record || (record.error && !record.responseBody)) return;
     const ct = contentTypeOf(record);
     if (ct && !/json|text|javascript|xml|html/i.test(ct) && !/^\s*[{[]/.test(record.responseBody || "")) return;
-    for (let i = 0; i < state.records.length; i++) ensureFields(state.records[i]);
-    const fields = record._fields || [];
+    const fields = ensureFields(record);
     if (!fields.length) return;
-    const owners = buildOwnerMap();
-    const nodes = collectTexts();
+    const owners = scan ? scan.owners : buildOwnerMap();
+    const nodes = scan ? scan.nodes : collectTexts();
     if (!nodes.length) return;
 
     const hits = [];
@@ -1067,7 +1063,9 @@
         hits.push({
           field: field,
           el: nodes[n].el,
+          node: nodes[n].node,
           text: scored.text || nodes[n].trimmed,
+          matchedText: nodes[n].trimmed,
           score: scored.score,
           how: scored.how
         });
@@ -1148,9 +1146,11 @@
         if (c.el === h.el || c.el.contains(h.el)) keptHits.push(h);
       });
     });
-    setDataMapping(record, finalC, values);
+    if (!scan) setDataMapping(record, finalC, values);
     setFieldHits(record.id, keptHits);
-    try { reconcileTables(); } catch (_) {}
+    if (!scan) {
+      try { reconcileTables(); } catch (_) {}
+    }
     } catch (err) {
       try {
         const host = document.querySelector(HOST_TAG);
@@ -1177,7 +1177,7 @@
         try {
           matchRecord(record);
           if (state.annotateOn) renderOverlays();
-          renderNumberTags();
+          refreshFieldDisplay();
           if (isTop) renderPanelSoft();
           updateDebug();
         } catch (_) {}
@@ -1238,7 +1238,7 @@
       }
 
       if (state.annotateOn) renderOverlays();
-      renderNumberTags();
+      refreshFieldDisplay();
       if (isTop) renderPanelSoft();
       updateDebug();
     } catch (_) {}
@@ -1314,7 +1314,7 @@
   box-shadow: 0 0 0 1px rgba(0,0,0,.5);
   font-variant-numeric: tabular-nums;
 }
-.tooltip, .ctx, .panel, .toast, .num-tag, .num-hover {
+.tooltip, .ctx, .panel, .toast {
   background: var(--surface);
   color: var(--ink);
   border: 1px solid var(--line);
@@ -1340,11 +1340,11 @@
 .panel {
   position: absolute; top: 64px; right: 16px; width: 740px; height: min(700px, calc(100vh - 88px));
   min-width: 340px; min-height: 280px; max-width: calc(100vw - 16px); max-height: calc(100vh - 16px);
-  pointer-events: auto; display: flex; flex-direction: column;
+  pointer-events: auto; display: flex; flex-direction: column; z-index: 5;
   border-radius: 16px; overflow: hidden;
   --list-ratio: 0.4;
 }
-.panel[hidden], .tooltip[hidden], .hint[hidden], .ctx[hidden], .num-hover[hidden] { display: none !important; }
+.panel[hidden], .tooltip[hidden], .hint[hidden], .ctx[hidden] { display: none !important; }
 .hint {
   position: absolute; z-index: 9; pointer-events: none; white-space: nowrap;
   padding: 4px 8px; border-radius: 8px; font-size: 12px; line-height: 1.3;
@@ -1417,6 +1417,24 @@
 .actions {
   display: flex; gap: 4px; margin-left: auto; align-items: center;
   flex-wrap: wrap; justify-content: flex-end; min-width: 0;
+}
+.field-mode {
+  display: inline-flex; flex: none; align-items: center; gap: 5px;
+  color: var(--muted); font-size: 11px;
+}
+.field-mode select {
+  height: 28px; padding: 0 5px; border-radius: 8px; border: 1px solid var(--line);
+  background: var(--sunken); color: var(--ink); font: inherit; color-scheme: dark;
+}
+.field-mode select:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+@supports (appearance: base-select) {
+  .field-mode select, .field-mode select::picker(select) { appearance: base-select; }
+  .field-mode select::picker(select) {
+    margin-top: 4px; border: 1px solid var(--line); border-radius: 8px;
+    background: var(--surface); color: var(--ink);
+  }
+  .field-mode option { padding: 4px 8px; }
+  .field-mode option:hover { background: var(--raised); }
 }
 .sep { width: 1px; height: 16px; background: var(--line); margin: 0 4px; flex: none; align-self: center; }
 .body { flex: 1; min-height: 0; display: flex; flex-direction: row; align-items: stretch; background: var(--surface); }
@@ -1525,14 +1543,57 @@
   color: var(--ink); font: inherit; font-size: 13px; padding: 7px 8px; border-radius: 8px; cursor: pointer;
 }
 .ctx button:hover, .ctx button:focus { background: rgba(232,93,4,.18); outline: none; }
-.num-layer { position: absolute; inset: 0; pointer-events: none; }
-.num-tag, .num-hover {
-  position: absolute; pointer-events: none; z-index: 4; max-width: 260px;
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  border-radius: 999px; font-size: 10px; font-weight: 650; line-height: 1.3;
-  padding: 2px 7px; color: #ffe7cc; background: #1a120c; border-color: rgba(244,162,97,.8);
+.field-columns { position: absolute; inset: 0; overflow: hidden; pointer-events: none; z-index: 3; }
+.field-column-chip {
+  position: absolute; height: 12px; padding: 0 4px; border-radius: 4px;
+  background: #fff2e6; color: #943b08; font: 600 9px/12px ui-monospace, monospace;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
-.num-hover { z-index: 6; }
+.field-column-chip.active { background: #943b08; color: #fffaf6; }
+.field-column-highlight {
+  position: absolute; border-inline: 1px solid #f97316; background: rgba(249,115,22,.13);
+}
+.field-column-highlight.header { border-top: 1px solid #f97316; border-radius: 4px 4px 0 0; }
+.field-column-status {
+  position: absolute; z-index: 4; pointer-events: auto; display: flex; align-items: center; flex-wrap: wrap;
+  gap: 3px 10px; padding: 6px 9px; border: 1px solid #f7b887; border-radius: 7px;
+  background: #fffaf6; color: #2e211b; box-shadow: 0 5px 16px rgba(51,26,11,.15);
+  max-height: calc(100vh - 16px); overflow: auto;
+}
+.field-column-status .field-path { font-size: 12px; }
+.field-column-status .field-request { margin: 0; }
+.field-column-status .field-copy { flex: none; }
+.field-outline {
+  position: absolute; pointer-events: none; z-index: 4;
+  border: 1.5px solid #f97316; border-radius: 4px;
+}
+.field-card {
+  position: absolute; z-index: 4; pointer-events: auto; width: min(320px, calc(100vw - 16px));
+}
+.field-card::before {
+  content: ""; position: absolute; width: 10px; height: 10px; left: var(--arrow-x);
+  top: 0; transform: translate(-50%, -45%) rotate(45deg);
+  background: #fffaf6; border-left: 1px solid #f7b887; border-top: 1px solid #f7b887;
+}
+.field-card.above::before { top: auto; bottom: 0; transform: translate(-50%, 45%) rotate(225deg); }
+.field-card-body {
+  position: relative; overflow: auto; overscroll-behavior: contain; padding: 12px; border-radius: 11px;
+  background: #fffaf6; color: #2e211b; border: 1px solid #f7b887;
+  box-shadow: 0 8px 26px rgba(51,26,11,.2);
+}
+.field-path, .field-request, .field-value { overflow-wrap: anywhere; font-family: ui-monospace, monospace; }
+.field-path { font-size: 14px; font-weight: 700; }
+.field-request { display: flex; align-items: start; gap: 6px; margin: 6px 0; color: #644e40; font-size: 11px; }
+.field-request .chip { flex: none; }
+.field-value { font-size: 12px; }
+.field-card-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.field-copy {
+  border: 1px solid #f7b887; border-radius: 6px; background: #fff2e6; color: #943b08;
+  font: inherit; font-size: 12px; cursor: pointer; padding: 3px 8px;
+}
+.field-copy:hover { background: #ffe2c9; }
+.field-copy:focus-visible { outline: 2px solid #943b08; outline-offset: 1px; }
+.field-feedback { color: #674638; font-size: 12px; }
 .toast {
   position: absolute; bottom: 20px; left: 50%; transform: translateX(-50%);
   padding: 7px 14px; border-radius: 999px; font-size: 12px; pointer-events: none; z-index: 8;
@@ -1551,8 +1612,7 @@
       root.innerHTML =
         "<style>" + CSS + "</style>" +
         '<div class="overlays"></div>' +
-        '<div class="num-layer"></div>' +
-        '<div class="num-hover" hidden></div>' +
+        '<div class="field-columns" aria-hidden="true"></div>' +
         '<div class="tooltip" hidden></div>' +
         '<div class="panel" hidden></div>' +
         '<div class="hint" role="tooltip" hidden></div>' +
@@ -1651,12 +1711,6 @@
     return nums.concat(rest).slice(0, 8);
   }
 
-  function fieldLabel(hit) {
-    const rec = state.records.find(function (r) { return r.id === hit.recordId; });
-    const url = rec ? pathnameOnly(rec.url) : "";
-    return (url ? url + " → " : "") + hit.path;
-  }
-
   function findFieldHit(el) {
     let n = el;
     let textHit = null;
@@ -1672,46 +1726,610 @@
     return textHit;
   }
 
-  function renderNumberTags() {
-    const layer = state.host && state.host.shadowRoot && state.host.shadowRoot.querySelector(".num-layer");
-    if (!layer) return;
-    if (!state.numbersOn) {
-      layer.innerHTML = "";
-      return;
-    }
-    const html = [];
-    const best = new Map();
-    for (let i = 0; i < state.fieldHits.length; i++) {
-      const h = state.fieldHits[i];
-      if (!h.el || !h.el.isConnected) continue;
-      if (!h.numeric && lowInfoValue(h.raw != null ? h.raw : h.text)) continue;
-      const prev = best.get(h.el);
-      if (!prev || (h.score || 0) > (prev.score || 0)) best.set(h.el, h);
-    }
-    const seen = new Set();
-    best.forEach(function (h) {
-      if (seen.has(h.el)) return;
-      seen.add(h.el);
-      const rect = h.el.getBoundingClientRect();
-      if (rect.width < 2 && rect.height < 2) return;
-      const top = Math.max(2, rect.top - 16);
-      html.push('<div class="num-tag" style="top:' + top + "px;left:" + Math.max(2, rect.left) + 'px">' + esc(fieldLabel(h)) + "</div>");
-    });
-    layer.innerHTML = html.join("");
+  /* -------------------- field display -------------------- */
+
+  const displayHits = new Map();
+  const columnViews = new Map();
+  let fieldHoverSignals = null;
+  let columnSignals = null;
+  let columnFrame = 0;
+  let columnLeaveTimer = 0;
+  let activeColumn = null;
+  let activeFieldCard = null;
+
+  function viewportRect() {
+    const root = document.compatMode === "BackCompat" ? document.body : document.documentElement;
+    if (!root) return new DOMRect(0, 0, window.innerWidth, window.innerHeight);
+    return new DOMRect(0, 0, root.clientWidth, root.clientHeight);
   }
 
-  function showNumberHover(hit) {
-    const el = state.host && state.host.shadowRoot && state.host.shadowRoot.querySelector(".num-hover");
-    if (!el) return;
-    if (!hit || !hit.el || !hit.el.isConnected || state.numbersOn) {
-      el.hidden = true;
+  function rectsIntersect(a, b) {
+    return a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+  }
+
+  function currentFieldValue(hit) {
+    if (!hit.el.isConnected) return null;
+    if (hit.node) {
+      const text = hit.node.nodeValue.replace(/\s+/g, " ").trim();
+      return hit.node.parentElement === hit.el && text === hit.matchedText ? hit.text : null;
+    }
+    const cell = cellParts(hit.el);
+    return cell.text === hit.matchedText && cell.title === hit.matchedTitle ? cell.text : null;
+  }
+
+  function fieldAnchor(hit) {
+    return hit.el.closest("td, [role=cell], [role=gridcell]") || hit.el;
+  }
+
+  function fieldPageElementAt(x, y) {
+    return document.elementsFromPoint(x, y).find(function (el) { return !isOurNode(el); });
+  }
+
+  function indexTableCells(rows) {
+    const cells = new Map();
+    let blockedUntil = [];
+    let section = null;
+    let scanned = 0;
+    for (let row = 0; row < rows.length && scanned < MAX_SCAN_NODES; row++) {
+      if (rows[row].parentElement !== section) {
+        section = rows[row].parentElement;
+        blockedUntil = [];
+      }
+      let column = 0;
+      for (const cell of rows[row].cells) {
+        if (scanned++ >= MAX_SCAN_NODES) break;
+        while (blockedUntil[column] > row) column++;
+        if (cell.colSpan === 1) cells.set(cell, { column, row });
+        const endRow = cell.rowSpan ? row + cell.rowSpan : Infinity;
+        for (let i = column; i < column + cell.colSpan; i++) blockedUntil[i] = endRow;
+        column += cell.colSpan;
+      }
+    }
+    return cells;
+  }
+
+  function tableHeaders(table) {
+    const rows = table?.tHead?.rows;
+    const first = table?.rows[0];
+    const headerRows = rows || (first?.cells.length && Array.from(first.cells).every(function (cell) {
+      return cell.tagName === "TH" && cell.scope !== "row";
+    }) ? [first] : []);
+    const headers = new Map();
+    for (const [cell, slot] of indexTableCells(headerRows)) {
+      if (cell.scope !== "row" && cell.tagName === "TH") headers.set(slot.column, cell);
+    }
+    return headers;
+  }
+
+  function bodyRows(table) {
+    return Array.from(table.rows).slice(0, MAX_SCAN_NODES).filter(function (row) {
+      return Array.from(row.cells).some(function (cell) { return cell.tagName === "TD"; });
+    });
+  }
+
+  function columnPath(path) {
+    return path.replace(/\[\d+\]/g, "[]");
+  }
+
+  function refreshColumns() {
+    columnViews.clear();
+    const candidates = new Map();
+    for (const [cell, hit] of displayHits) {
+      if (cell.tagName !== "TD" || cell.colSpan !== 1 || currentFieldValue(hit) === null) continue;
+      const table = cell.closest("table");
+      if (!table || table.closest(".el-table__fixed, .el-table__fixed-right")) continue;
+      if (!candidates.has(table)) candidates.set(table, []);
+      candidates.get(table).push([cell, hit]);
+    }
+
+    for (const [table, hits] of candidates) {
+      const bodyWrapper = table.closest(".el-table__body-wrapper");
+      const wrapper = bodyWrapper?.querySelector("table") === table ? bodyWrapper.closest(".el-table") : null;
+      const headerTable = wrapper?.querySelector(".el-table__header-wrapper table") || table;
+      const heads = tableHeaders(headerTable);
+      if (!heads.size) continue;
+
+      const rows = bodyRows(table);
+      const slots = indexTableCells(rows);
+      const groups = new Map();
+      for (const [cell, hit] of hits) {
+        const slot = slots.get(cell);
+        if (!slot || !heads.has(slot.column)) continue;
+        const path = columnPath(hit.path);
+        const key = JSON.stringify([hit.recordId, path]);
+        if (!groups.has(slot.column)) groups.set(slot.column, new Map());
+        const alternatives = groups.get(slot.column);
+        if (!alternatives.has(key)) alternatives.set(key, { path, recordId: hit.recordId, byRow: new Map(), cell });
+        alternatives.get(key).byRow.set(slot.row, hit);
+      }
+
+      const columns = new Map();
+      for (const [index, alternatives] of groups) {
+        const options = Array.from(alternatives.values()).sort(function (a, b) { return b.byRow.size - a.byRow.size; });
+        const total = options.reduce(function (sum, option) { return sum + option.byRow.size; }, 0);
+        if (options[0].byRow.size > total / 2) columns.set(index, options[0]);
+      }
+      if (!columns.size) continue;
+
+      const root = wrapper || table;
+      const fixedPanels = wrapper?.querySelectorAll(":scope > .el-table__fixed, :scope > .el-table__fixed-right") || [];
+      const view = { root, table, rows, slots, fixedPanels, heads: new Map(), body: new Map() };
+      for (const [index, column] of columns) {
+        view.heads.set(heads.get(index), column);
+        view.body.set(index, column);
+      }
+      if (headerTable !== table) columnViews.set(headerTable, view);
+      columnViews.set(table, view);
+
+      if (!wrapper) continue;
+      const headerNames = new Map();
+      for (const [index, header] of heads) {
+        const title = cellParts(header).text;
+        if (title) headerNames.set(title, headerNames.has(title) ? null : columns.get(index));
+      }
+      for (const fixed of fixedPanels) {
+        const fixedHeader = fixed.querySelector("table:has(thead)");
+        const fixedBody = fixed.querySelector("table:has(tbody)");
+        if (!fixedHeader || !fixedBody) continue;
+        const fixedRows = bodyRows(fixedBody);
+        const fixedView = {
+          root, table: fixedBody, rows: fixedRows, slots: indexTableCells(fixedRows),
+          fixedPanels: [], heads: new Map(), body: new Map()
+        };
+        for (const [index, header] of tableHeaders(fixedHeader)) {
+          const column = headerNames.get(cellParts(header).text);
+          if (!column) continue;
+          fixedView.heads.set(header, column);
+          fixedView.body.set(index, column);
+        }
+        if (fixedView.heads.size) {
+          columnViews.set(fixedHeader, fixedView);
+          columnViews.set(fixedBody, fixedView);
+        }
+      }
+    }
+
+    if (activeColumn) {
+      const match = activeColumn.anchor.isConnected && columnAt(activeColumn.anchor);
+      if (match) showColumn(activeColumn.anchor, match);
+      else closeColumn();
+    }
+    scheduleColumns();
+  }
+
+  function intersectRects(a, b) {
+    const left = Math.max(a.left, b.left);
+    const top = Math.max(a.top, b.top);
+    return new DOMRect(left, top, Math.max(0, Math.min(a.right, b.right) - left),
+      Math.max(0, Math.min(a.bottom, b.bottom) - top));
+  }
+
+  function fieldClip(el, viewport) {
+    let clip = viewport;
+    for (let parent = el.parentElement; parent && parent !== document.body && parent !== document.documentElement;
+      parent = parent.parentElement) {
+      const style = getComputedStyle(parent);
+      const clipX = style.overflowX !== "visible";
+      const clipY = style.overflowY !== "visible";
+      if (!clipX && !clipY) continue;
+      const rect = parent.getBoundingClientRect();
+      clip = intersectRects(clip, new DOMRect(clipX ? rect.left + parent.clientLeft : clip.left,
+        clipY ? rect.top + parent.clientTop : clip.top, clipX ? parent.clientWidth : clip.width,
+        clipY ? parent.clientHeight : clip.height));
+    }
+    return clip;
+  }
+
+  function putFieldRect(el, rect) {
+    Object.assign(el.style, {
+      left: rect.left + "px", top: rect.top + "px", width: rect.width + "px", height: rect.height + "px"
+    });
+  }
+
+  function columnClip(view, el, viewport) {
+    const clip = fieldClip(el, viewport);
+    let left = clip.left;
+    let right = clip.right;
+    for (const fixed of view.fixedPanels) {
+      const rect = fixed.getBoundingClientRect();
+      if (!rectsIntersect(rect, clip)) continue;
+      if (fixed.classList.contains("el-table__fixed-right")) right = Math.min(right, rect.left);
+      else left = Math.max(left, rect.right);
+    }
+    return new DOMRect(left, clip.top, Math.max(0, right - left), clip.height);
+  }
+
+  function appendColumnHighlight(fragment, rect, part) {
+    const highlight = document.createElement("div");
+    highlight.className = "field-column-highlight " + part;
+    putFieldRect(highlight, rect);
+    fragment.append(highlight);
+  }
+
+  function drawColumns() {
+    columnFrame = 0;
+    const viewport = viewportRect();
+    const layer = shadow().querySelector(".field-columns");
+    const fragment = document.createDocumentFragment();
+    for (const view of new Set(columnViews.values())) {
+      if (!view.root.isConnected || !rectsIntersect(view.root.getBoundingClientRect(), viewport)) continue;
+      const selectedColumn = activeColumn?.column;
+      if (selectedColumn) {
+        const index = Array.from(view.body).find(function (entry) { return entry[1] === selectedColumn; })?.[0];
+        const firstRow = view.rows[0];
+        const cell = index != null && firstRow && Array.from(firstRow.cells).find(function (td) {
+          return view.slots.get(td)?.column === index;
+        });
+        const sample = cell || (index != null && view.table.contains(selectedColumn.cell) ? selectedColumn.cell : null);
+        if (sample) {
+          const range = sample.getBoundingClientRect();
+          const top = firstRow.getBoundingClientRect().top;
+          const bottom = view.rows[view.rows.length - 1].getBoundingClientRect().bottom;
+          const bodyRect = intersectRects(new DOMRect(range.left, top, range.width, bottom - top), columnClip(view, sample, viewport));
+          if (bodyRect.width && bodyRect.height) appendColumnHighlight(fragment, bodyRect, "body-column");
+        }
+      }
+
+      const clips = new Map();
+      for (const [header, column] of view.heads) {
+        if (!header.isConnected) continue;
+        const row = header.parentElement;
+        if (!clips.has(row)) clips.set(row, columnClip(view, header, viewport));
+        const rect = intersectRects(header.getBoundingClientRect(), clips.get(row));
+        if (rect.width < 16 || rect.height < 13) continue;
+        const x = rect.right - 4;
+        const y = rect.top + 7;
+        const target = fieldPageElementAt(x, y);
+        if (!header.contains(target)) continue;
+        const selected = selectedColumn === column;
+        if (selected) appendColumnHighlight(fragment, rect, "header");
+
+        const chip = document.createElement("span");
+        chip.className = selected ? "field-column-chip active" : "field-column-chip";
+        chip.textContent = column.path.split(".").pop().replace(/(?:\[\])+$/, "");
+        chip.style.cssText = "left:" + (rect.right - 2) + "px;top:" + (rect.top + 1) +
+          "px;max-width:" + (rect.width - 4) + "px;transform:translateX(-100%)";
+        fragment.append(chip);
+      }
+    }
+    layer.replaceChildren(fragment);
+
+    if (!activeColumn) return;
+    const { status, root } = activeColumn;
+    const rect = intersectRects(root.getBoundingClientRect(), fieldClip(root, viewport));
+    if (!root.isConnected || !rect.width || !rect.height) {
+      closeColumn();
       return;
     }
-    const rect = hit.el.getBoundingClientRect();
-    el.textContent = fieldLabel(hit);
-    el.hidden = false;
-    el.style.left = Math.max(2, rect.left) + "px";
-    el.style.top = Math.max(2, rect.top - 18) + "px";
+    status.style.maxWidth = Math.max(0, Math.min(rect.width - 8, viewport.width - 16)) + "px";
+    status.style.left = Math.max(8, rect.left + 4) + "px";
+    const height = status.offsetHeight;
+    const bottom = rect.bottom + 4;
+    const top = bottom + height <= viewport.bottom - 8 ? bottom : rect.bottom - height - 4;
+    status.style.top = Math.max(8, top) + "px";
+  }
+
+  function scheduleColumns() {
+    if (columnSignals && !columnFrame) columnFrame = requestAnimationFrame(drawColumns);
+  }
+
+  function setColumnTracking(on) {
+    if (on === !!columnSignals) return;
+    if (!on) {
+      columnSignals.abort();
+      columnSignals = null;
+      closeColumn();
+      cancelAnimationFrame(columnFrame);
+      columnFrame = 0;
+      columnViews.clear();
+      shadow().querySelector(".field-columns").replaceChildren();
+      return;
+    }
+    columnSignals = new AbortController();
+    const options = { capture: true, passive: true, signal: columnSignals.signal };
+    window.addEventListener("scroll", scheduleColumns, options);
+    window.addEventListener("resize", scheduleColumns, options);
+  }
+
+  function columnAt(cell) {
+    const view = columnViews.get(cell.closest("table"));
+    if (!view) return null;
+    const header = view.heads.get(cell);
+    if (header) return { root: view.root, column: header, hit: null, value: null };
+    const slot = view.slots.get(cell);
+    const column = slot && view.body.get(slot.column);
+    if (!column) return null;
+    const hit = column.byRow.get(slot.row);
+    const value = hit ? currentFieldValue(hit) : null;
+    const matched = value !== null && (fieldAnchor(hit) === cell || cellParts(cell).text === cellParts(fieldAnchor(hit)).text);
+    return { root: view.root, column, hit: matched ? hit : null, value: matched ? value : null };
+  }
+
+  function keepColumnOpen() {
+    clearTimeout(columnLeaveTimer);
+    columnLeaveTimer = 0;
+  }
+
+  function closeColumn() {
+    keepColumnOpen();
+    if (!activeColumn) return;
+    activeColumn.status.remove();
+    activeColumn = null;
+    scheduleColumns();
+  }
+
+  function scheduleColumnClose() {
+    if (activeColumn && !columnLeaveTimer) columnLeaveTimer = setTimeout(closeColumn, 250);
+  }
+
+  function showColumn(anchor, match = columnAt(anchor)) {
+    if (!match) {
+      scheduleColumnClose();
+      return;
+    }
+    keepColumnOpen();
+    const path = match.hit?.path || match.column.path;
+    if (activeColumn?.anchor === anchor && activeColumn.path === path &&
+      activeColumn.column.recordId === match.column.recordId && activeColumn.value === match.value) {
+      Object.assign(activeColumn, match);
+      return;
+    }
+
+    closeColumn();
+    closeFieldCard();
+    hideTooltip();
+    const record = state.records.find(function (item) { return item.id === match.column.recordId; });
+    if (!record) return;
+    const status = document.createElement("div");
+    status.className = "field-column-status";
+    const method = record.method || "GET";
+    status.innerHTML = '<code class="field-path">' + esc(path) + '</code>' +
+      '<span class="field-request"><span class="chip ' + esc(method.toLowerCase()) + '">' +
+      esc(method) + '</span><span>' + esc(urlPath(record.url)) + '</span></span>' +
+      (match.hit ? '<span class="field-value">= ' + esc(JSON.stringify(match.value)) + '</span>' +
+        '<button type="button" class="field-copy">复制字段路径</button><span class="field-feedback" role="status"></span>' : "");
+    status.addEventListener("pointerenter", keepColumnOpen);
+    status.addEventListener("pointerleave", scheduleColumnClose);
+    shieldFieldControls(status);
+    if (match.hit) {
+      status.querySelector(".field-copy").addEventListener("click", async function () {
+        const copied = await writeFieldPath(path);
+        if (activeColumn?.status !== status) return;
+        status.querySelector(".field-feedback").textContent = copied ? "已复制" : "复制失败";
+        scheduleColumns();
+      });
+    }
+    activeColumn = { ...match, anchor, path, status };
+    shadow().append(status);
+    scheduleColumns();
+  }
+
+  function refreshFieldDisplay() {
+    if (state.fieldMode === "off") return;
+    const recordIds = new Set(state.records.map(function (record) { return record.id; }));
+    displayHits.clear();
+    for (const hit of state.fieldHits) {
+      if (!hit.el.isConnected || !recordIds.has(hit.recordId)) continue;
+      const anchor = fieldAnchor(hit);
+      const best = displayHits.get(anchor);
+      if (!best || hit.score > best.score) displayHits.set(anchor, hit);
+    }
+
+    if (state.fieldMode === "column") refreshColumns();
+
+    if (activeFieldCard) {
+      const hit = displayHits.get(activeFieldCard.anchor);
+      if (!hit || hit.path !== activeFieldCard.hit.path || hit.recordId !== activeFieldCard.hit.recordId ||
+        currentFieldValue(hit) !== activeFieldCard.value) closeFieldCard();
+      else scheduleFieldCardPosition();
+    }
+  }
+
+  function closeFieldCard() {
+    const card = activeFieldCard;
+    if (!card) return;
+    activeFieldCard = null;
+    clearTimeout(card.closeTimer);
+    cancelAnimationFrame(card.positionFrame);
+    card.signals.abort();
+    card.observer.disconnect();
+    card.el.remove();
+    card.outline.remove();
+  }
+
+  function scheduleFieldCardClose() {
+    const card = activeFieldCard;
+    if (!card || card.closeTimer) return;
+    card.closeTimer = setTimeout(closeFieldCard, 250);
+  }
+
+  function keepFieldCardOpen() {
+    if (!activeFieldCard) return;
+    clearTimeout(activeFieldCard.closeTimer);
+    activeFieldCard.closeTimer = 0;
+  }
+
+  function scheduleFieldCardPosition() {
+    const card = activeFieldCard;
+    if (!card || card.positionFrame) return;
+    card.positionFrame = requestAnimationFrame(function () {
+      card.positionFrame = 0;
+      positionFieldCard(card);
+    });
+  }
+
+  function positionFieldCard(card) {
+    const rect = card.anchor.getBoundingClientRect();
+    const viewport = viewportRect();
+    if (!card.anchor.isConnected || !rectsIntersect(rect, viewport)) {
+      closeFieldCard();
+      return;
+    }
+
+    const margin = 8;
+    const gap = 9;
+    const width = card.el.offsetWidth;
+    const centerX = (Math.max(0, rect.left) + Math.min(viewport.right, rect.right)) / 2;
+    const left = Math.max(margin, Math.min(centerX - width / 2, viewport.right - width - margin));
+    const below = viewport.bottom - rect.bottom - gap - margin;
+    const above = rect.top - gap - margin;
+    const naturalHeight = card.body.scrollHeight + 2;
+    const flip = below < naturalHeight && above > below;
+    const available = flip ? above : below;
+    card.body.style.maxHeight = Math.max(0, available >= 48 ? available : viewport.height - margin * 2) + "px";
+    const height = card.el.offsetHeight;
+    const top = flip ? rect.top - gap - height : rect.bottom + gap;
+    card.el.classList.toggle("above", flip);
+    card.el.style.left = left + "px";
+    card.el.style.top = Math.max(margin, Math.min(top, viewport.bottom - height - margin)) + "px";
+    card.el.style.setProperty("--arrow-x", Math.max(12, Math.min(width - 12, centerX - left)) + "px");
+    Object.assign(card.outline.style, {
+      left: rect.left + "px", top: rect.top + "px", width: rect.width + "px", height: rect.height + "px"
+    });
+  }
+
+  async function writeFieldPath(path) {
+    try {
+      await navigator.clipboard.writeText(path);
+      return true;
+    } catch (_) {
+      let copied = false;
+      function onCopy(event) {
+        if (!event.clipboardData) return;
+        event.clipboardData.setData("text/plain", path);
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        copied = true;
+      }
+      document.addEventListener("copy", onCopy, true);
+      try { return document.execCommand("copy") && copied; }
+      catch (_) { return false; }
+      finally { document.removeEventListener("copy", onCopy, true); }
+    }
+  }
+
+  function shieldFieldControls(el) {
+    for (const type of ["pointerdown", "pointerup", "mousedown", "mouseup", "click", "dblclick", "contextmenu"]) {
+      el.addEventListener(type, function (event) {
+        event.stopPropagation();
+        if (type === "mousedown" || type === "contextmenu") event.preventDefault();
+      });
+    }
+  }
+
+  function openFieldCard(anchor, hit, value) {
+    if (activeFieldCard?.anchor === anchor && activeFieldCard.hit.path === hit.path &&
+      activeFieldCard.hit.recordId === hit.recordId && activeFieldCard.value === value) {
+      keepFieldCardOpen();
+      return;
+    }
+    closeFieldCard();
+    const record = state.records.find(function (r) { return r.id === hit.recordId; });
+    if (!record) return;
+
+    hideTooltip();
+    const el = document.createElement("div");
+    el.className = "field-card";
+    const method = record.method || "GET";
+    el.innerHTML = '<div class="field-card-body"><div class="field-path">' + esc(hit.path) + '</div>' +
+      '<div class="field-request"><span class="chip ' + esc(method.toLowerCase()) + '">' + esc(method) +
+      '</span><span>' + esc(urlPath(record.url)) + '</span></div>' +
+      '<div class="field-value">= ' + esc(JSON.stringify(value)) + '</div>' +
+      '<div class="field-card-actions"><button type="button" class="field-copy">复制字段路径</button>' +
+      '<span class="field-feedback" role="status"></span></div></div>';
+    const outline = document.createElement("div");
+    outline.className = "field-outline";
+    outline.setAttribute("aria-hidden", "true");
+    const signals = new AbortController();
+    const observer = new IntersectionObserver(function (entries) {
+      if (activeFieldCard === card && !entries[0].isIntersecting) closeFieldCard();
+    });
+    const card = { el, outline, anchor, hit, value, signals, observer, body: el.firstElementChild, closeTimer: 0, positionFrame: 0 };
+    activeFieldCard = card;
+
+    el.addEventListener("pointerenter", keepFieldCardOpen);
+    el.addEventListener("pointerleave", scheduleFieldCardClose);
+    shieldFieldControls(el);
+    el.querySelector(".field-copy").addEventListener("click", async function () {
+      const copied = await writeFieldPath(hit.path);
+      if (activeFieldCard !== card) return;
+      el.querySelector(".field-feedback").textContent = copied ? "已复制" : "复制失败";
+      scheduleFieldCardPosition();
+    });
+    const options = { capture: true, passive: true, signal: signals.signal };
+    window.addEventListener("scroll", scheduleFieldCardPosition, options);
+    window.addEventListener("resize", scheduleFieldCardPosition, options);
+    shadow().append(outline, el);
+    observer.observe(anchor);
+    positionFieldCard(card);
+  }
+
+  function setFieldHoverTracking(on) {
+    if (on === !!fieldHoverSignals) return;
+    if (!on) {
+      fieldHoverSignals.abort();
+      fieldHoverSignals = null;
+      return;
+    }
+
+    fieldHoverSignals = new AbortController();
+    const options = { capture: true, passive: true, signal: fieldHoverSignals.signal };
+    let lastX = null;
+    let lastY = null;
+    function trackFieldPointer(e) {
+      if (e.type === "pointerover" && e.clientX === lastX && e.clientY === lastY) return;
+      lastX = e.clientX;
+      lastY = e.clientY;
+      if (!displayHits.size || e.pointerType === "touch") return;
+      if (pathHasClass(e, "field-card")) {
+        keepFieldCardOpen();
+        return;
+      }
+      if (pathHasClass(e, "field-column-status")) {
+        keepColumnOpen();
+        return;
+      }
+      const box = state.annotateOn && boxFromEvent(e);
+      if (box && pathHasClass(e, "badge")) {
+        scheduleFieldCardClose();
+        scheduleColumnClose();
+        return;
+      }
+      let node = box ? fieldPageElementAt(e.clientX, e.clientY) : e.target;
+      if (state.fieldMode === "column" && !isOurNode(node)) {
+        const cell = node?.closest?.("td, th");
+        if (cell) {
+          scheduleFieldCardClose();
+          showColumn(cell);
+          return;
+        }
+      }
+      scheduleColumnClose();
+      while (node && !isOurNode(node)) {
+        const hit = displayHits.get(node);
+        if (hit) {
+          const value = currentFieldValue(hit);
+          if (value !== null && isVisible(node)) {
+            openFieldCard(node, hit, value);
+            return;
+          }
+        }
+        node = node.parentElement;
+      }
+      scheduleFieldCardClose();
+    }
+    document.addEventListener("pointerover", trackFieldPointer, options);
+    document.addEventListener("pointermove", trackFieldPointer, options);
+    document.addEventListener("pointerout", function (e) {
+      if (!e.relatedTarget) {
+        scheduleFieldCardClose();
+        scheduleColumnClose();
+      }
+    }, options);
+    window.addEventListener("blur", function () {
+      closeFieldCard();
+      closeColumn();
+    }, options);
   }
 
   function hideTooltip() {
@@ -1766,6 +2384,7 @@
     ov._bound = true;
     ov.addEventListener("pointerover", function (e) {
       const badge = e.target.closest && e.target.closest(".badge");
+      if (!badge && (activeFieldCard || activeColumn)) return;
       const box = e.target.closest && e.target.closest(".box");
       const id = badge ? badge.getAttribute("data-id") : box && (box.getAttribute("data-ids") || "").split(",")[0];
       if (id) showTooltip(id, e.clientX, e.clientY);
@@ -1814,7 +2433,6 @@
     posRaf = requestAnimationFrame(function () {
       posRaf = 0;
       if (state.annotateOn) renderOverlays();
-      if (state.numbersOn) renderNumberTags();
     });
   }
 
@@ -1823,20 +2441,6 @@
     bindWindowSignals.done = true;
     window.addEventListener("scroll", scheduleOverlaySync, true);
     window.addEventListener("resize", scheduleOverlaySync, true);
-    let hoverRaf = 0;
-    let hoverXY = null;
-    document.addEventListener("mousemove", function (e) {
-      hoverXY = { x: e.clientX, y: e.clientY, skip: isOurEvent(e) && !boxFromEvent(e) };
-      if (hoverRaf) return;
-      hoverRaf = requestAnimationFrame(function () {
-        hoverRaf = 0;
-        if (!hoverXY || state.numbersOn || hoverXY.skip || !state.fieldHits.length) {
-          showNumberHover(null);
-          return;
-        }
-        showNumberHover(fieldFromPoint(hoverXY.x, hoverXY.y));
-      });
-    }, true);
   }
 
   /* -------------------- panel -------------------- */
@@ -2222,7 +2826,6 @@
     const icons = {
       close: icon('<path d="M7 7l10 10M17 7L7 17"/>'),
       region: icon('<rect x="4.5" y="4.5" width="15" height="15" rx="2.5"/><path d="M4.5 10h15M10 4.5v15"/>'),
-      numbers: icon('<path d="M7 7h10M7 12h10M7 17h6"/>'),
       rules: icon('<path d="M4 8h16M4 16h16"/><circle cx="9" cy="8" r="2.1"/><circle cx="15" cy="16" r="2.1"/>'),
       curl: icon('<path d="M5 8l5 4-5 4M12 18h7"/>'),
       export: icon('<path d="M12 4v10M8 10l4 4 4-4M5 20h14"/>'),
@@ -2257,7 +2860,9 @@
         '<div class="tabs"><button type="button" data-view="list" class="on">列表</button><button type="button" data-view="stats">统计</button></div>' +
         '<div class="actions">' +
           tipBtn("annotate", "区域标注", icons.region) +
-          tipBtn("numbers", "数字取值", icons.numbers) +
+          '<label class="field-mode">字段显示<select data-role="field-mode">' +
+            '<option value="off">关闭</option><option value="card">卡片</option><option value="column">列头</option>' +
+          '</select></label>' +
           tipBtn("rules", "地址截断设置", icons.rules) +
           '<span class="sep"></span>' +
           tipBtn("curl", "复制为 cURL", icons.curl) +
@@ -2494,6 +3099,17 @@
     });
     panel.addEventListener("change", function (e) {
       const t = e.target;
+      if (t.dataset.role === "field-mode") {
+        if (!e.isTrusted) {
+          t.value = state.fieldMode;
+          return;
+        }
+        LocusFieldMode.set(t.value).catch(function () {
+          t.value = state.fieldMode;
+          toast("字段显示设置保存失败");
+        });
+        return;
+      }
       if (t.dataset.role === "method") state.filters.method = t.value;
       if (t.dataset.role === "status") state.filters.status = t.value;
       if (t.dataset.role === "duration") setMinDuration(t.value === "" ? 0 : t.value);
@@ -2530,7 +3146,6 @@
         }
         if (act === "close") { setPanel(false); return; }
         if (act === "annotate") { setAnnotate(!state.annotateOn); return; }
-        if (act === "numbers") { setNumbers(!state.numbersOn); return; }
         if (act === "rules") {
           try { chrome.runtime.sendMessage({ type: "open-options" }, function () { void chrome.runtime.lastError; }); } catch (_) {}
           return;
@@ -2619,10 +3234,8 @@
     shadow().querySelectorAll(".tabs button").forEach(function (b) {
       b.classList.toggle("on", b.dataset.view === state.view);
     });
-    [["annotate", state.annotateOn], ["numbers", state.numbersOn]].forEach(function (pair) {
-      const btn = shadow().querySelector('[data-act="' + pair[0] + '"]');
-      if (btn) btn.classList.toggle("on", !!pair[1]);
-    });
+    panel.querySelector('[data-act="annotate"]').classList.toggle("on", state.annotateOn);
+    panel.querySelector('[data-role="field-mode"]').value = state.fieldMode;
 
     const search = shadow().querySelector("[data-role=search]");
     const method = shadow().querySelector("[data-role=method]");
@@ -2799,6 +3412,8 @@
     if (!recs || !recs.length) return;
     ensureHost();
     hideTooltip();
+    closeFieldCard();
+    closeColumn();
     const ctx = shadow().querySelector(".ctx");
     ctx.innerHTML = recs.map(function (rec) {
       const head = '<div class="ctx-h" title="' + esc(rec.method || "") + " " + esc(rec.url || "") + '">' +
@@ -2872,6 +3487,11 @@
 
   function onContextMenu(e) {
     try {
+      if (pathHasClass(e, "field-card") || pathHasClass(e, "field-column-status")) {
+        e.preventDefault();
+        e.stopPropagation();
+        return;
+      }
       if (e.__locusCtxHandled || pathHasClass(e, "ctx") || eventHitsMenu(e) || sameGestureAsOpen(e)) {
         e.preventDefault();
         e.stopPropagation();
@@ -2940,7 +3560,7 @@
     }, true);
     document.addEventListener("pointerup", function (e) {
       if (e.button !== 2 || e.__locusCtxHandled) return;
-      if (pathHasClass(e, "panel") || pathHasClass(e, "tooltip") || pathHasClass(e, "ctx")) return;
+      if (["panel", "tooltip", "ctx", "field-card", "field-column-status"].some(function (name) { return pathHasClass(e, name); })) return;
       const box = state.annotateOn ? boxFromEvent(e) : null;
       const fieldHit = fieldFromPoint(e.clientX, e.clientY);
       if (box && openBoxMenu(box, e.clientX, e.clientY, e)) {
@@ -2975,13 +3595,22 @@
     updateDebug();
   }
 
-  function setNumbers(on) {
-    state.numbersOn = !!on;
-    ensureHost();
-    if (state.numbersOn) showNumberHover(null);
-    renderNumberTags();
-    if (isTop && state.panelOpen) renderPanel(false);
-    syncUi();
+  function setFieldMode(mode) {
+    if (mode === state.fieldMode) return;
+    state.fieldMode = mode;
+    closeFieldCard();
+    setColumnTracking(mode === "column");
+    setFieldHoverTracking(mode !== "off");
+    displayHits.clear();
+
+    state.fieldHits = [];
+    if (state.records.length) {
+      const scan = { owners: buildOwnerMap(), nodes: collectTexts() };
+      for (const record of state.records) matchRecord(record, scan);
+      try { reconcileTables(true); } catch (_) {}
+    }
+    refreshFieldDisplay();
+    if (state.panelOpen) renderPanel(false);
     updateDebug();
   }
 
@@ -3003,7 +3632,7 @@
     try {
       chrome.runtime.sendMessage({
         type: "ui-state",
-        patch: { annotateOn: state.annotateOn, panelOpen: state.panelOpen, numbersOn: state.numbersOn }
+        patch: { annotateOn: state.annotateOn, panelOpen: state.panelOpen }
       }, function () { void chrome.runtime.lastError; });
     } catch (_) {}
   }
@@ -3015,7 +3644,8 @@
     state.fieldHits = [];
     state.ctxOpenedAt = 0;
     hideCtx(true);
-    renderNumberTags();
+    closeFieldCard();
+    refreshFieldDisplay();
     state.matchTimers.forEach(function (timers) { timers.forEach(clearTimeout); });
     state.matchTimers.clear();
     state.matchUntil.clear();
@@ -3033,7 +3663,7 @@
       ok: true,
       annotateOn: state.annotateOn,
       panelOpen: state.panelOpen,
-      numbersOn: state.numbersOn,
+      fieldMode: state.fieldMode,
       count: state.records.length,
       mapped: state.records.filter(function (r) { return liveContainers(r.id).length > 0; }).length,
       records: state.records
@@ -3048,14 +3678,12 @@
       else if (cmd === "toggle-annotate") setAnnotate(!state.annotateOn);
       else if (cmd === "set-panel") setPanel(!!message.payload);
       else if (cmd === "toggle-panel") setPanel(!state.panelOpen);
-      else if (cmd === "set-numbers") setNumbers(!!message.payload);
-      else if (cmd === "toggle-numbers") setNumbers(!state.numbersOn);
       else if (cmd === "clear") clearAll();
       else if (cmd === "get-state") {
         sendResponse(getPublicState());
         return true;
       }
-      sendResponse({ ok: true, annotateOn: state.annotateOn, panelOpen: state.panelOpen, numbersOn: state.numbersOn });
+      sendResponse({ ok: true, annotateOn: state.annotateOn, panelOpen: state.panelOpen, fieldMode: state.fieldMode });
     } catch (err) {
       try { sendResponse({ ok: false, error: String(err) }); } catch (_) {}
     }
@@ -3129,7 +3757,7 @@
       host.setAttribute("data-locus-count", String(state.records.length));
       host.setAttribute("data-locus-annotate", state.annotateOn ? "1" : "0");
       host.setAttribute("data-locus-panel", state.panelOpen ? "1" : "0");
-      host.setAttribute("data-locus-numbers", state.numbersOn ? "1" : "0");
+      host.setAttribute("data-locus-field-mode", state.fieldMode);
       host.setAttribute("data-locus-min-ms", String(minDurationMs()));
       publishLayout(host.shadowRoot && host.shadowRoot.querySelector(".panel"));
       host.setAttribute("data-locus-mapped", String(summary.filter(function (s) { return s.regionCount > 0; }).length));
@@ -3191,6 +3819,8 @@
     if (document.documentElement) ensureHost();
     bindWindowSignals();
     bindContextMenu();
+    setFieldHoverTracking(true);
+    LocusFieldMode.observe(setFieldMode);
     loadUrlRules();
     loadMinDuration();
     loadLayout();
