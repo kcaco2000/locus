@@ -321,6 +321,62 @@ def wait_preview(opt, text: str) -> None:
     )
 
 
+def exercise_panel_resize(context, check) -> None:
+    page = context.new_page()
+    panel = page.locator("locus-root .panel")
+
+    def open_panel():
+        wait_host(page)
+        page.evaluate("() => window.postMessage({type:'__LOCUS_CMD_V1__', cmd:'set-panel', payload:true}, '*')")
+        panel.wait_for(state="visible")
+
+    def drag_handle(handle, dx, dy):
+        grip = handle.bounding_box()
+        x = grip["x"] + grip["width"] / 2
+        y = grip["y"] + grip["height"] / 2
+        page.mouse.move(x, y)
+        page.mouse.down()
+        page.mouse.move(x + dx, y + dy, steps=8)
+        page.mouse.up()
+        return panel.bounding_box()
+
+    def matches(rect, **expected):
+        return all(abs(rect[key] - value) <= 1 for key, value in expected.items())
+
+    try:
+        page.goto(BASE + "/", wait_until="domcontentloaded")
+        open_panel()
+        before = panel.bounding_box()
+        smaller = drag_handle(panel.locator("[data-role=resize][data-edge=right]"), -120, -70)
+        check("panel_resize_right", matches(
+            smaller, x=before["x"], y=before["y"], width=before["width"] - 120, height=before["height"] - 70,
+        ), f"before={before} after={smaller}")
+
+        larger = drag_handle(panel.locator("[data-role=resize][data-edge=left]"), -180, 100)
+        check("panel_resize_left", matches(
+            larger, x=smaller["x"] - 180, y=smaller["y"], width=smaller["width"] + 180, height=smaller["height"] + 100,
+        ), f"before={smaller} after={larger}")
+
+        page.reload(wait_until="domcontentloaded")
+        open_panel()
+        page.wait_for_function(
+            """({width, height}) => {
+              const rect = document.querySelector('locus-root').shadowRoot.querySelector('.panel').getBoundingClientRect();
+              return Math.abs(rect.width - width) <= 1 && Math.abs(rect.height - height) <= 1;
+            }""",
+            arg=larger,
+            timeout=5000,
+        )
+        check("panel_resize_persisted", True, f"size={larger['width']}x{larger['height']}")
+
+        page.set_viewport_size({"width": 640, "height": 420})
+        rect = panel.bounding_box()
+        inside = rect["x"] >= 0 and rect["y"] >= 0 and rect["x"] + rect["width"] <= 640 and rect["y"] + rect["height"] <= 420
+        check("panel_resize_viewport_bounds", inside, f"panel={rect}")
+    finally:
+        page.close()
+
+
 def exercise_url_rules(context, check) -> None:
     ext = context._ra_extension_id
     opt = context.new_page()
@@ -728,7 +784,7 @@ def main() -> int:
             page.evaluate(
                 """() => {
                   const panel = document.querySelector('locus-root').shadowRoot.querySelector('.panel');
-                  panel.style.width = '340px';
+                  panel.style.setProperty('--panel-width', '340px');
                 }"""
             )
             page.wait_for_timeout(200)
@@ -764,7 +820,7 @@ def main() -> int:
             page.evaluate(
                 """() => {
                   const panel = document.querySelector('locus-root').shadowRoot.querySelector('.panel');
-                  panel.style.width = '';
+                  panel.style.removeProperty('--panel-width');
                 }"""
             )
             page.wait_for_function(
@@ -1206,6 +1262,7 @@ def main() -> int:
             print("wrote", SHOT / "public-jsonplaceholder.png")
 
             exercise_url_rules(context, check)
+            exercise_panel_resize(context, check)
             context.close()
     finally:
         server.terminate()

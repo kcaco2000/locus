@@ -1,0 +1,28 @@
+# AGENTS.md
+
+Locus 是一个 Chrome Manifest V3 扩展，用于捕获当前页面的 `fetch` 和 `XMLHttpRequest`，并把响应字段与页面区域关联起来。扩展使用原生 JavaScript、HTML 和 CSS，源码可直接加载。用户功能和操作方式见 [README.md](README.md)。
+
+## 代码入口
+
+- `locus/manifest.json` 声明扩展权限、页面入口和内容脚本的加载顺序。`locus/` 是加载扩展时选择的目录。
+- `locus/src/inject.js` 在 MAIN world 的 `document_start` 挂钩 `fetch` 和 XHR，通过 `window.postMessage` 发送捕获记录。修改挂钩时，保留页面原有的响应、响应流和异常行为。
+- `locus/src/content.js` 在 ISOLATED world 接收记录、匹配 DOM，并通过 Shadow DOM 渲染标注、请求面板和右键菜单。修改页面扫描时，继续跳过扩展自身的节点，并保留扫描上限。
+- `locus/background.js` 是 service worker，维护每个标签页的内存记录和角标，把弹窗指令转发给内容脚本。改动消息格式时，同步检查发送端和接收端。
+- `locus/popup/` 是工具栏弹窗。`locus/options/` 是地址截断设置页。设置预览和内容脚本共用 `locus/src/url-rules.js`，规则通过 `chrome.storage.sync` 保存。
+
+## 开发与验证
+
+以下命令均从仓库根目录运行。
+
+| 场景 | 命令 |
+| --- | --- |
+| 本地演示 | `python3 test/server.py` |
+| URL 规则单测 | `node scripts/test_url_rules.js` |
+| Chrome 端到端测试 | `python3 scripts/test_e2e.py` |
+| 单独计算区域匹配的精确率和召回率 | `python3 scripts/eval_regions.py` |
+
+- 手动验证时，在 `chrome://extensions` 打开开发者模式，选择「加载已解压的扩展程序」并加载 `locus/`。修改后重新加载扩展并刷新测试页。演示页在 `http://127.0.0.1:8765/`，区域评测页在 `http://127.0.0.1:8765/eval.html`。
+- 两个 Python 浏览器脚本需要本机已安装 Google Chrome，并在所用 Python 环境中安装 `playwright`。端到端脚本还需要 Node.js。脚本会自行启动演示服务，共用默认端口 `8765` 和临时 Chrome 配置目录，应分别运行。
+- 修改区域匹配时，检查演示页和评测页的精确率与召回率。两页的预期区域在 `window.__locusExpect` 中，由 `test/score.js` 评分。
+- 修改地址截断时，用 URL 规则单测覆盖规则行为，再验证设置页预览和实际复制结果。详情面板与右键菜单共用参数和响应格式化逻辑，修改时检查两个入口。cURL 使用完整 URL。
+- 端到端测试会访问 JSONPlaceholder，并更新 `screenshots/` 下已跟踪的截图和 JSON 报告。运行后检查这些文件的差异，只保留与本次改动相关的更新。

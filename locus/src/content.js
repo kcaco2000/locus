@@ -1338,8 +1338,12 @@
 .chip.delete, .chip.s5, .chip.fail { background: #8d2d32; color: #fff; }
 .chip.s3 { background: #1d5f8a; color: #fff; }
 .panel {
-  position: absolute; top: 64px; right: 16px; width: 740px; height: min(700px, calc(100vh - 88px));
-  min-width: 340px; min-height: 280px; max-width: calc(100vw - 16px); max-height: calc(100vh - 16px);
+  --panel-fit-width: clamp(min(340px, 100vw), var(--panel-width, min(740px, calc(100vw - 16px))), 100vw);
+  --panel-fit-height: clamp(min(280px, 100vh), var(--panel-height, min(700px, calc(100vh - 88px))), 100vh);
+  position: absolute;
+  width: var(--panel-fit-width); height: var(--panel-fit-height);
+  left: clamp(0px, var(--panel-left, calc(100vw - var(--panel-fit-width) - 16px)), calc(100vw - var(--panel-fit-width)));
+  top: clamp(0px, var(--panel-top, 64px), calc(100vh - var(--panel-fit-height)));
   pointer-events: auto; display: flex; flex-direction: column; z-index: 5;
   border-radius: 16px; overflow: hidden;
   --list-ratio: 0.4;
@@ -1521,12 +1525,16 @@
 }
 .shead { color: var(--muted); font-size: 10px; letter-spacing: .06em; cursor: default; }
 .resize {
-  position: absolute; right: 0; bottom: 0; width: 22px; height: 22px; cursor: nwse-resize; pointer-events: auto;
+  position: absolute; bottom: 0; width: 24px; height: 24px; z-index: 2;
+  pointer-events: auto; touch-action: none; user-select: none;
 }
+.resize[data-edge="left"] { left: 0; cursor: nesw-resize; }
+.resize[data-edge="right"] { right: 0; cursor: nwse-resize; }
 .resize::before {
   content: ""; position: absolute; right: 5px; bottom: 5px; width: 9px; height: 9px;
   border-right: 2px solid #e85d04; border-bottom: 2px solid #e85d04; border-radius: 1px; opacity: .95;
 }
+.resize[data-edge="left"]::before { left: 5px; right: auto; transform: scaleX(-1); }
 .ctx {
   position: absolute; min-width: 210px; max-width: 340px;
   max-height: min(420px, calc(100vh - 16px)); overflow: auto;
@@ -2876,7 +2884,8 @@
         '<div class="details" data-role="details"></div>' +
         '<div class="stats" data-role="stats" hidden></div>' +
       "</div>" +
-      '<div class="resize" data-role="resize" title="拖动调整大小"></div>'
+      '<div class="resize" data-role="resize" data-edge="left" title="拖动调整大小"></div>' +
+      '<div class="resize" data-role="resize" data-edge="right" title="拖动调整大小"></div>'
     );
   }
 
@@ -2946,9 +2955,7 @@
   }
 
   function fittedSize(value, min, max) {
-    const n = Number(value);
-    if (!isFinite(n) || n <= 0) return 0;
-    return Math.round(Math.max(min, Math.min(max, n)));
+    return Math.max(0, Math.min(max, Math.max(min, value)));
   }
 
   function persistLayout() {
@@ -2988,12 +2995,8 @@
   function applyPanelChrome() {
     const panel = state.host && state.host.shadowRoot && state.host.shadowRoot.querySelector(".panel");
     if (!panel) return;
-    const maxW = Math.max(340, window.innerWidth - 16);
-    const maxH = Math.max(280, window.innerHeight - 16);
-    const width = fittedSize(state.panelWidth, 340, maxW);
-    const height = fittedSize(state.panelHeight, 280, maxH);
-    if (width) panel.style.width = width + "px";
-    if (height) panel.style.height = height + "px";
+    if (state.panelWidth) panel.style.setProperty("--panel-width", state.panelWidth + "px");
+    if (state.panelHeight) panel.style.setProperty("--panel-height", state.panelHeight + "px");
     panel.style.setProperty("--list-ratio", String(state.listRatio));
     syncSplitMode();
   }
@@ -3018,39 +3021,51 @@
     });
     head.addEventListener("pointermove", function (e) {
       if (!dragging) return;
-      let left = sl + (e.clientX - sx);
-      let top = st + (e.clientY - sy);
-      left = Math.max(0, Math.min(left, window.innerWidth - 80));
-      top = Math.max(0, Math.min(top, window.innerHeight - 40));
-      panel.style.left = left + "px";
-      panel.style.top = top + "px";
-      panel.style.right = "auto";
-      panel.style.bottom = "auto";
+      panel.style.setProperty("--panel-left", sl + (e.clientX - sx) + "px");
+      panel.style.setProperty("--panel-top", st + (e.clientY - sy) + "px");
     });
     head.addEventListener("pointerup", function () { dragging = false; });
 
-    const handle = panel.querySelector("[data-role=resize]");
-    let resizing = false, rx = 0, ry = 0, rw = 0, rh = 0;
-    handle.addEventListener("pointerdown", function (e) {
-      const rect = panel.getBoundingClientRect();
-      resizing = true; rx = e.clientX; ry = e.clientY; rw = rect.width; rh = rect.height;
-      handle.setPointerCapture(e.pointerId);
-      e.preventDefault();
-      e.stopPropagation();
-    });
-    handle.addEventListener("pointermove", function (e) {
-      if (!resizing) return;
-      const maxW = Math.max(340, window.innerWidth - 16);
-      const maxH = Math.max(280, window.innerHeight - 16);
-      panel.style.width = Math.max(340, Math.min(maxW, rw + (e.clientX - rx))) + "px";
-      panel.style.height = Math.max(280, Math.min(maxH, rh + (e.clientY - ry))) + "px";
-    });
-    handle.addEventListener("pointerup", function () {
-      if (!resizing) return;
-      resizing = false;
-      state.panelWidth = Math.round(panel.getBoundingClientRect().width);
-      state.panelHeight = Math.round(panel.getBoundingClientRect().height);
-      persistLayout();
+    let resize = null;
+    panel.querySelectorAll("[data-role=resize]").forEach(function (handle) {
+      const fromLeft = handle.dataset.edge === "left";
+      handle.addEventListener("pointerdown", function (e) {
+        if (e.button !== 0 || resize) return;
+        handle.setPointerCapture(e.pointerId);
+        resize = { id: e.pointerId, x: e.clientX, y: e.clientY, rect: panel.getBoundingClientRect(), moved: false };
+        e.preventDefault();
+        e.stopPropagation();
+      });
+      function resizeToPointer(e) {
+        if (resize?.id !== e.pointerId) return;
+        const dx = e.clientX - resize.x;
+        const dy = e.clientY - resize.y;
+        if (!dx && !dy && !resize.moved) return;
+        resize.moved = true;
+        const rect = resize.rect;
+        const maxWidth = fromLeft ? rect.right : window.innerWidth - rect.left;
+        const width = fittedSize(rect.width + (fromLeft ? -dx : dx), 340, maxWidth);
+        const height = fittedSize(rect.height + dy, 280, window.innerHeight - rect.top);
+        panel.style.setProperty("--panel-left", (fromLeft ? rect.right - width : rect.left) + "px");
+        panel.style.setProperty("--panel-top", rect.top + "px");
+        panel.style.setProperty("--panel-width", width + "px");
+        panel.style.setProperty("--panel-height", height + "px");
+      }
+      function endResize(e) {
+        if (resize?.id !== e.pointerId) return;
+        if (e.type === "pointerup") resizeToPointer(e);
+        const start = resize.rect;
+        resize = null;
+        const rect = panel.getBoundingClientRect();
+        if (!rect.width || !rect.height || (rect.width === start.width && rect.height === start.height)) return;
+        state.panelWidth = Math.round(rect.width);
+        state.panelHeight = Math.round(rect.height);
+        persistLayout();
+      }
+      handle.addEventListener("pointermove", resizeToPointer);
+      handle.addEventListener("pointerup", endResize);
+      handle.addEventListener("pointercancel", endResize);
+      handle.addEventListener("lostpointercapture", endResize);
     });
 
     const split = panel.querySelector("[data-role=split]");
@@ -3792,8 +3807,8 @@
         if (isFinite(ratio) && ratio >= 0.15 && ratio <= 0.85) state.listRatio = Math.round(ratio * 1000) / 1000;
         const width = Number(data && data.panelWidth);
         const height = Number(data && data.panelHeight);
-        if (isFinite(width) && width >= 340) state.panelWidth = Math.round(width);
-        if (isFinite(height) && height >= 280) state.panelHeight = Math.round(height);
+        if (isFinite(width) && width > 0) state.panelWidth = Math.round(width);
+        if (isFinite(height) && height > 0) state.panelHeight = Math.round(height);
         applyPanelChrome();
       });
     } catch (_) {}
