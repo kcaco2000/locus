@@ -56,4 +56,47 @@
       falsePositives: fp.map(function (p) { return (p.path || "") + " @ " + (p.selector || "?"); })
     };
   };
+
+  function fieldMatches(pred, gt) {
+    if (!pred || pred.request !== gt.request || pred.field !== gt.field || !pred.el) return false;
+    var gel = null;
+    try { gel = document.querySelector(gt.selector); } catch (_) { gel = null; }
+    if (!gel) return false;
+    return pred.el === gel || gel.contains(pred.el) || pred.el.contains(gel);
+  }
+
+  window.__locusFieldScore = function () {
+    var expect = window.__locusFieldExpect || [];
+    var host = document.querySelector("locus-root");
+    var debug = [];
+    try { debug = JSON.parse((host && host.getAttribute("data-locus-debug")) || "[]"); } catch (_) { debug = []; }
+    var preds = [];
+    debug.forEach(function (d) {
+      (d.fields || []).forEach(function (f) {
+        var el = null;
+        try { el = f.selector ? document.querySelector(f.selector) : null; } catch (_) { el = null; }
+        preds.push({ request: d.path, field: f.path, selector: f.selector, el: el, text: f.text });
+      });
+    });
+    var table = document.querySelector("#record-table .el-table");
+    var inTable = preds.filter(function (p) {
+      return table && p.el && (table === p.el || table.contains(p.el));
+    });
+    var tp = inTable.filter(function (p) { return expect.some(function (g) { return fieldMatches(p, g); }); });
+    var fp = inTable.filter(function (p) { return !expect.some(function (g) { return fieldMatches(p, g); }); });
+    var hit = expect.filter(function (g) { return preds.some(function (p) { return fieldMatches(p, g); }); });
+    var precision = inTable.length ? tp.length / inTable.length : (expect.length ? 0 : 1);
+    var recall = expect.length ? hit.length / expect.length : 1;
+    return {
+      precision: Math.round(precision * 1000) / 1000,
+      recall: Math.round(recall * 1000) / 1000,
+      tp: tp.length,
+      fp: fp.length,
+      fn: expect.length - hit.length,
+      predictions: inTable.length,
+      expected: expect.length,
+      missed: expect.filter(function (g) { return !preds.some(function (p) { return fieldMatches(p, g); }); }).slice(0, 12).map(function (g) { return g.field; }),
+      falsePositives: fp.slice(0, 12).map(function (p) { return p.field + " @ " + (p.selector || "?"); })
+    };
+  };
 })();

@@ -86,6 +86,39 @@ EVAL_PROFILE = {"region": "华东节点-上海", "owner": "探针实验室"}
 EVAL_BANNER = {"headline": "华东节点-上海", "note": "公告条"}
 EVAL_LATE = {"token": "late-render-token-66219", "label": "延迟渲染块"}
 
+# Children's health list. Page 1 includes 大帅哥; the search response keeps him
+# and replaces the rest, which is how a stale request can stick to one row.
+CHILD_PAGE = [
+    {"city": "杭州市", "district": "西湖区", "childName": "林晓舟", "gender": "女", "idType": "居民身份证", "idNo": "330106201903180028", "birthday": "2019-03-18", "ageText": "6岁8个月", "createdAt": "2019-04-02 09:12", "orgName": "杭州市西湖区妇幼保健院儿童保健科", "firstCount": 3, "reCount": 1, "lastScreen": "2024-08-12"},
+    {"city": "杭州市", "district": "滨江区", "childName": "周晚宁", "gender": "男", "idType": "居民身份证", "idNo": "330108202001110116", "birthday": "2020-01-11", "ageText": "5岁10个月", "createdAt": "2020-02-03 14:20", "orgName": "杭州市滨江区妇幼保健院", "firstCount": 2, "reCount": 0, "lastScreen": "2024-06-01"},
+    {"city": "宁波市", "district": "海曙区", "childName": "沈知夏", "gender": "女", "idType": "居民身份证", "idNo": "330203201811220045", "birthday": "2018-11-22", "ageText": "7岁0个月", "createdAt": "2018-12-01 10:00", "orgName": "宁波市海曙区妇幼保健院", "firstCount": 4, "reCount": 2, "lastScreen": "2024-09-18"},
+    {"city": "宁波市", "district": "鄞州区", "childName": "北岛", "gender": "男", "idType": "户口本", "idNo": "330212201705060219", "birthday": "2017-05-06", "ageText": "8岁6个月", "createdAt": "2017-06-11 11:40", "orgName": "宁波市鄞州区妇幼保健院儿童保健科", "firstCount": 1, "reCount": 0, "lastScreen": "2023-12-20"},
+    {"city": "温州市", "district": "鹿城区", "childName": "陈一楠", "gender": "女", "idType": "居民身份证", "idNo": "330302202106150088", "birthday": "2021-06-15", "ageText": "4岁5个月", "createdAt": "2021-07-01 08:30", "orgName": "温州市鹿城区妇幼保健院", "firstCount": 3, "reCount": 1, "lastScreen": "2024-05-09"},
+    {"city": "温州市", "district": "瓯海区", "childName": "苏晚", "gender": "男", "idType": "居民身份证", "idNo": "330304202208080173", "birthday": "2022-08-08", "ageText": "3岁3个月", "createdAt": "2022-09-12 16:05", "orgName": "温州市瓯海区妇幼保健院", "firstCount": 0, "reCount": 0, "lastScreen": "2024-03-03"},
+    {"city": "嘉兴市", "district": "南湖区", "childName": "钱小满", "gender": "女", "idType": "居民身份证", "idNo": "330402202103030066", "birthday": "2021-03-03", "ageText": "4岁8个月", "createdAt": "2021-04-18 09:48", "orgName": "嘉兴市南湖区妇幼保健院", "firstCount": 2, "reCount": 1, "lastScreen": "2024-07-22"},
+    {"city": "嘉兴市", "district": "桐乡市", "childName": "吴桐", "gender": "男", "idType": "居民身份证", "idNo": "330483201912120094", "birthday": "2019-12-12", "ageText": "5岁11个月", "createdAt": "2020-01-06 13:15", "orgName": "桐乡市妇幼保健院儿童保健科", "firstCount": 1, "reCount": 1, "lastScreen": "2024-02-14"},
+    {"city": "嘉兴市", "district": "嘉善县", "childName": "大帅哥", "gender": "男", "idType": "居民身份证", "idNo": "330421202204140021", "birthday": "2022-04-14", "ageText": "4岁7个月", "createdAt": "2022-05-20 10:28", "orgName": "嘉善县妇幼保健院儿童保健科", "firstCount": 3, "reCount": 1, "lastScreen": "2024-10-01"},
+    {"city": "金华市", "district": "婺城区", "childName": "郑清和", "gender": "女", "idType": "护照", "idNo": "330702202001010158", "birthday": "2020-01-01", "ageText": "5岁10个月", "createdAt": "2020-02-02 09:09", "orgName": "金华市婺城区妇幼保健院", "firstCount": 2, "reCount": 0, "lastScreen": "2024-04-16"},
+]
+CHILD_SEARCH = [
+    CHILD_PAGE[6],
+    CHILD_PAGE[8],
+    {"city": "嘉兴市", "district": "海宁市", "childName": "小马宝", "gender": "男", "idType": "居民身份证", "idNo": "330481202311110217", "birthday": "2023-11-11", "ageText": "13月龄", "createdAt": "2023-12-01 15:42", "orgName": "海宁市妇幼保健院", "firstCount": 1, "reCount": 0, "lastScreen": "2024-11-02"},
+    {"city": "湖州市", "district": "吴兴区", "childName": "顾清欢", "gender": "女", "idType": "居民身份证", "idNo": "330502202002020084", "birthday": "2020-02-02", "ageText": "5岁9个月", "createdAt": "2020-03-08 11:11", "orgName": "湖州市吴兴区妇幼保健院儿童保健科", "firstCount": 0, "reCount": 1, "lastScreen": "2024-01-19"},
+    {"city": "绍兴市", "district": "越城区", "childName": "娄阿鼠", "gender": "男", "idType": "居民身份证", "idNo": "330602201806060133", "birthday": "2018-06-06", "ageText": "7岁5个月", "createdAt": "2018-07-07 08:08", "orgName": "绍兴市越城区妇幼保健院", "firstCount": 3, "reCount": 2, "lastScreen": "2024-09-09"},
+    {"city": "杭州市", "district": "余杭区", "childName": "何清照", "gender": "女", "idType": "居民身份证", "idNo": "330110202109090049", "birthday": "2021-09-09", "ageText": "4岁2个月", "createdAt": "2021-10-10 10:10", "orgName": "杭州市余杭区妇幼保健院", "firstCount": 1, "reCount": 0, "lastScreen": "2024-08-08"},
+]
+DISTRICTS = [
+    {"code": "3301", "name": "杭州市"},
+    {"code": "3302", "name": "宁波市"},
+    {"code": "3304", "name": "嘉兴市"},
+    {"code": "3305", "name": "湖州市"},
+    {"code": "3306", "name": "绍兴市"},
+    {"code": "3307", "name": "金华市"},
+]
+USER_INFO = {"nickname": "管理员", "city": "杭州市", "loginDate": "2022-04-14", "orgName": "杭州市妇幼保健院"}
+CHILD_STATS = {"firstScreen": 3, "reScreen": 1, "archived": 10}
+
 
 class Handler(SimpleHTTPRequestHandler):
     def __init__(self, *args, **kwargs):
@@ -147,6 +180,18 @@ class Handler(SimpleHTTPRequestHandler):
             return self._json(EVAL_BANNER, delay=0.05)
         if path == "/api/eval/late":
             return self._json(EVAL_LATE, delay=0.05)
+        if path == "/api/children/page":
+            return self._json({"code": 0, "data": {"records": CHILD_PAGE, "total": 46, "current": 1, "size": 10}}, delay=0.08)
+        if path == "/api/children/search":
+            return self._json({"code": 0, "data": {"records": CHILD_SEARCH, "total": len(CHILD_SEARCH), "current": 1, "size": 10}}, delay=0.08)
+        if path == "/api/dict/districts":
+            return self._json({"code": 0, "data": DISTRICTS}, delay=0.05)
+        if path == "/api/user/info":
+            return self._json({"code": 0, "data": USER_INFO}, delay=0.05)
+        if path == "/api/children/stats":
+            return self._json({"code": 0, "data": CHILD_STATS}, delay=0.05)
+        if path == "/api/children/detail":
+            return self._json({"code": 0, "data": CHILD_PAGE[8]}, delay=0.05)
         if path in ("/", "/index.html"):
             self.path = "/index.html"
         return super().do_GET()

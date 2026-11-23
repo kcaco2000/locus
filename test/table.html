@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>儿童保健档案</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; background: #f0f2f5; color: #303133; font: 14px/1.4 "PingFang SC","Noto Sans SC",sans-serif; }
+    .page { padding: 16px 20px 32px; }
+    h1 { font-size: 18px; margin: 0 0 12px; }
+    .toolbar { display: flex; gap: 8px; margin-bottom: 12px; }
+    .toolbar input, .toolbar button { height: 32px; border: 1px solid #dcdfe6; border-radius: 4px; padding: 0 10px; background: #fff; }
+    .toolbar button { background: #409eff; color: #fff; border-color: #409eff; }
+    #record-table { background: #fff; border: 1px solid #ebeef5; border-radius: 4px; }
+    .el-table { position: relative; overflow: hidden; }
+    .el-table__header-wrapper, .el-table__body-wrapper { overflow: hidden; }
+    .el-table__body-wrapper { overflow-x: auto; }
+    table { border-collapse: collapse; min-width: 1280px; }
+    th, td { border-bottom: 1px solid #ebeef5; padding: 0; height: 44px; text-align: left; font-weight: 400; }
+    th { background: #f5f7fa; color: #909399; font-size: 13px; }
+    .cell { padding: 0 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 44px; }
+    .link { color: #409eff; }
+    .ellipsis { display: inline-block; max-width: 140px; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; }
+    .el-table__fixed, .el-table__fixed-right {
+      position: absolute; top: 0; bottom: 0; background: #fff; z-index: 2;
+      box-shadow: 0 0 10px rgba(0,0,0,.08); overflow: hidden;
+    }
+    .el-table__fixed { left: 0; width: 360px; }
+    .el-table__fixed-right { right: 0; width: 180px; }
+    .el-table__fixed table, .el-table__fixed-right table { min-width: 0; width: 100%; }
+    .el-pagination { display: flex; gap: 6px; justify-content: flex-end; padding: 12px; color: #606266; }
+    .el-pagination span, .el-pagination button { min-width: 28px; height: 28px; border: 1px solid #dcdfe6; border-radius: 2px; background: #fff; }
+    .el-pagination .is-active { background: #409eff; color: #fff; border-color: #409eff; }
+    .side { margin-top: 16px; display: flex; gap: 16px; }
+    .side section { background: #fff; border: 1px solid #ebeef5; border-radius: 4px; padding: 12px 14px; min-width: 220px; }
+    .side h2 { margin: 0 0 8px; font-size: 14px; color: #606266; }
+  </style>
+</head>
+<body>
+  <div class="page">
+    <h1>儿童保健档案</h1>
+    <div class="toolbar">
+      <input id="keyword" value="嘉善" readonly />
+      <button type="button" id="search-btn">查询</button>
+    </div>
+    <div id="record-table">
+      <div class="el-table">
+        <div class="el-table__header-wrapper">
+          <table class="el-table__header">
+            <thead>
+              <tr>
+                <th><div class="cell">序号</div></th>
+                <th><div class="cell">地市</div></th>
+                <th><div class="cell">区县</div></th>
+                <th><div class="cell">儿童姓名</div></th>
+                <th><div class="cell">性别</div></th>
+                <th><div class="cell">证件类型</div></th>
+                <th><div class="cell">儿童证件号</div></th>
+                <th><div class="cell">出生日期</div></th>
+                <th><div class="cell">当前年龄/月龄</div></th>
+                <th><div class="cell">建档时间</div></th>
+                <th><div class="cell">建档单位</div></th>
+                <th><div class="cell">初筛次数</div></th>
+                <th><div class="cell">复筛次数</div></th>
+                <th><div class="cell">最近初筛日期</div></th>
+              </tr>
+            </thead>
+          </table>
+        </div>
+        <div class="el-table__body-wrapper">
+          <table class="el-table__body"><tbody id="main-body"></tbody></table>
+        </div>
+        <div class="el-table__fixed">
+          <div class="el-table__fixed-header-wrapper">
+            <table><thead><tr>
+              <th><div class="cell">序号</div></th>
+              <th><div class="cell">地市</div></th>
+              <th><div class="cell">区县</div></th>
+              <th><div class="cell">儿童姓名</div></th>
+            </tr></thead></table>
+          </div>
+          <div class="el-table__fixed-body-wrapper">
+            <table><tbody id="fixed-body"></tbody></table>
+          </div>
+        </div>
+        <div class="el-table__fixed-right">
+          <div class="el-table__fixed-header-wrapper">
+            <table><thead><tr>
+              <th><div class="cell">初筛次数</div></th>
+              <th><div class="cell">复筛次数</div></th>
+            </tr></thead></table>
+          </div>
+          <div class="el-table__fixed-body-wrapper">
+            <table><tbody id="fixed-right-body"></tbody></table>
+          </div>
+        </div>
+      </div>
+      <div class="el-pagination" id="pager">
+        <span>共 46 条</span>
+        <button type="button">1</button>
+        <button type="button" class="is-active">2</button>
+        <button type="button">3</button>
+      </div>
+    </div>
+    <div class="side">
+      <section id="user-card"><h2>当前用户</h2><div id="user-body">加载中…</div></section>
+      <section id="stats-card"><h2>筛查统计</h2><div id="stats-body">加载中…</div></section>
+      <section id="dict-card"><h2>地市字典</h2><div id="dict-body">加载中…</div></section>
+    </div>
+  </div>
+  <script src="score.js"></script>
+  <script>
+    var KEYS = ["city", "district", "childName", "gender", "idType", "idNo", "birthday", "ageText", "createdAt", "orgName", "firstCount", "reCount", "lastScreen"];
+    function maskId(id) {
+      id = String(id || "");
+      if (id.length < 4) return id;
+      return id.charAt(0) + "***********" + id.charAt(id.length - 1);
+    }
+    function cell(key, rec) {
+      var td = document.createElement("td");
+      td.setAttribute("data-k", key);
+      var box = document.createElement("div");
+      box.className = "cell";
+      if (key === "childName") {
+        var a = document.createElement("a");
+        a.className = "link";
+        a.textContent = rec.childName;
+        box.appendChild(a);
+      } else if (key === "idNo") {
+        box.textContent = maskId(rec.idNo);
+      } else if (key === "orgName") {
+        var span = document.createElement("span");
+        span.className = "ellipsis";
+        span.setAttribute("title", rec.orgName);
+        span.textContent = rec.orgName.length > 8 ? rec.orgName.slice(0, 8) + "…" : rec.orgName;
+        box.appendChild(span);
+      } else {
+        box.textContent = rec[key] == null ? "" : String(rec[key]);
+      }
+      td.appendChild(box);
+      return td;
+    }
+    function row(rec, index, keys) {
+      var tr = document.createElement("tr");
+      tr.className = "el-table__row";
+      tr.setAttribute("data-row", String(index));
+      var indexCell = document.createElement("td");
+      indexCell.setAttribute("data-k", "index");
+      var indexBox = document.createElement("div");
+      indexBox.className = "cell";
+      indexBox.textContent = String(index + 1);
+      indexCell.appendChild(indexBox);
+      tr.appendChild(indexCell);
+      keys.forEach(function (key) { tr.appendChild(cell(key, rec)); });
+      return tr;
+    }
+    function fill(id, records, keys) {
+      var body = document.getElementById(id);
+      body.innerHTML = "";
+      records.forEach(function (rec, i) { body.appendChild(row(rec, i, keys)); });
+    }
+    function renderTable(records) {
+      fill("main-body", records, KEYS);
+      fill("fixed-body", records, ["city", "district", "childName"]);
+      fill("fixed-right-body", records, ["firstCount", "reCount"]);
+    }
+    function load(url) { return fetch(url).then(function (r) { return r.json(); }); }
+
+    window.__locusExpect = [
+      { path: "/api/children/search", selector: "#record-table .el-table" }
+    ];
+
+    load("/api/dict/districts").then(function (res) {
+      var root = document.getElementById("dict-body");
+      root.textContent = (res.data || []).map(function (d) { return d.name; }).join("、");
+    });
+    load("/api/user/info").then(function (res) {
+      var d = res.data || {};
+      document.getElementById("user-body").textContent = d.nickname + " · " + d.city + " · " + d.loginDate;
+    });
+    load("/api/children/stats").then(function (res) {
+      var d = res.data || {};
+      document.getElementById("stats-body").textContent = "初筛 " + d.firstScreen + " · 复筛 " + d.reScreen + " · 在档 " + d.archived;
+    });
+
+    load("/api/children/page").then(function (res) {
+      renderTable((res.data && res.data.records) || []);
+      setTimeout(function () {
+        load("/api/children/search").then(function (search) {
+          var records = (search.data && search.data.records) || [];
+          renderTable(records);
+          load("/api/children/detail");
+          var expectFields = [];
+          records.forEach(function (rec, i) {
+            KEYS.forEach(function (key) {
+              expectFields.push({
+                request: "/api/children/search",
+                field: "data.records[" + i + "]." + key,
+                selector: "#main-body tr[data-row='" + i + "'] td[data-k='" + key + "']"
+              });
+            });
+          });
+          window.__locusFieldExpect = expectFields;
+          window.__tableLoaded = true;
+        });
+      }, 700);
+    });
+  </script>
+</body>
+</html>

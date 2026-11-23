@@ -961,6 +961,24 @@ def main() -> int:
             print("eval score", json.dumps(eval_score, ensure_ascii=False))
             check("eval_precision", eval_score.get("precision", 0) >= 0.9, json.dumps(eval_score, ensure_ascii=False))
             check("eval_recall", eval_score.get("recall", 0) >= 0.9, json.dumps(eval_score, ensure_ascii=False))
+
+            page.goto(BASE + "/table.html", wait_until="domcontentloaded")
+            page.wait_for_function("() => window.__tableLoaded === true", timeout=20000)
+            time.sleep(2.4)
+            table_region = page.evaluate("() => window.__locusScore()")
+            table_fields = page.evaluate("() => window.__locusFieldScore()")
+            print("table region", json.dumps(table_region, ensure_ascii=False))
+            print("table fields", json.dumps(table_fields, ensure_ascii=False))
+            check("table_region_precision", table_region.get("precision") == 1 and table_region.get("fp") == 0, json.dumps(table_region, ensure_ascii=False))
+            check("table_region_recall", table_region.get("recall") == 1, json.dumps(table_region, ensure_ascii=False))
+            check("table_field_precision", table_fields.get("precision") == 1, json.dumps(table_fields, ensure_ascii=False))
+            check("table_field_recall", table_fields.get("recall") == 1, json.dumps(table_fields, ensure_ascii=False))
+            page.evaluate("() => window.postMessage({type:'__LOCUS_CMD_V1__', cmd:'set-annotate', payload:true}, '*')")
+            page.evaluate("() => window.postMessage({type:'__LOCUS_CMD_V1__', cmd:'set-numbers', payload:true}, '*')")
+            page.evaluate("() => window.postMessage({type:'__LOCUS_CMD_V1__', cmd:'set-panel', payload:false}, '*')")
+            time.sleep(0.4)
+            page.screenshot(path=str(SHOT / "table-after.png"), full_page=False)
+            print("wrote", SHOT / "table-after.png")
             baseline = {
                 "matcher": "before",
                 "note": "同一评测页上，改匹配算法之前测得的结果。",
