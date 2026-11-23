@@ -633,12 +633,22 @@ def main() -> int:
             check("selection_restored_after_filter", True, "")
             page.evaluate(
                 """() => {
-                  const tip = document.querySelector('locus-root')?.shadowRoot?.querySelector('.tooltip');
+                  const root = document.querySelector('locus-root')?.shadowRoot;
+                  const tip = root?.querySelector('.tooltip');
                   if (tip) tip.hidden = true;
+                  const btn = root?.querySelector('button[data-act=copy-result]');
+                  if (btn) btn.scrollIntoView({ block: 'center' });
                 }"""
             )
+            page.wait_for_timeout(150)
             page.screenshot(path=str(SHOT / "detail-copy-buttons.png"), full_page=False)
             print("wrote", SHOT / "detail-copy-buttons.png")
+            page.evaluate(
+                """() => {
+                  const details = document.querySelector('locus-root')?.shadowRoot?.querySelector('.details');
+                  if (details) details.scrollTop = 0;
+                }"""
+            )
             page.screenshot(path=str(SHOT / "request-details.png"), full_page=False)
             print("wrote", SHOT / "request-details.png")
 
@@ -860,6 +870,17 @@ def main() -> int:
             check("copy_xhr_form", xhr_params.get("city") == ["杭州", "苏州"], str(xhr_params))
 
             click_exact_url("/api/users?dept=lab&limit=3")
+            on_body_line = page.evaluate(
+                """() => {
+                  const root = document.querySelector('locus-root')?.shadowRoot;
+                  const lines = [...(root?.querySelectorAll('.sec-h') || [])];
+                  const resultHeader = lines.find((line) => line.querySelector('span')?.textContent === '响应结果');
+                  const bodyLine = lines.find((line) => line.querySelector('span')?.textContent === '响应体');
+                  const btn = bodyLine?.querySelector('button[data-act=copy-result]');
+                  return !!(btn && resultHeader && !resultHeader.querySelector('button'));
+                }"""
+            )
+            check("copy_result_on_body_line", on_body_line, "")
             page.locator("locus-root button[data-act=copy-result]").click()
             page.locator("locus-root .toast").wait_for(state="visible", timeout=3000)
             result_body = json.loads(read_clipboard(page))
