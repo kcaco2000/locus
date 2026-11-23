@@ -68,6 +68,8 @@ button {
   font: inherit;
 }
 button:hover { border-color: #e85d04; }
+#add-rule { background: #e85d04; border-color: #e85d04; color: #fff; font-weight: 650; }
+#add-rule:hover { background: #d45303; }
 button:disabled { opacity: .4; cursor: not-allowed; }
 .ops button { width: 32px; padding: 0; }
 .ops .del:hover { border-color: #9b2226; background: #3a1416; }
