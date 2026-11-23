@@ -116,6 +116,7 @@
     </section>
   </main>
   <footer>此页面仅用于验证 Locus 扩展：接口返回的独特字段会出现在对应区域中。</footer>
+  <script src="score.js"></script>
   <script>
     function el(tag, attrs, children) {
       const node = document.createElement(tag);
@@ -165,13 +166,16 @@
         xhr.setRequestHeader("X-Demo-Token", "demo-stats-token");
         xhr.onload = function () {
           try {
-            const data = JSON.parse(xhr.responseText);
+            const payload = JSON.parse(xhr.responseText);
+            const data = payload.data || payload;
             setTimeout(() => {
               const root = document.getElementById("stats");
               root.innerHTML = "";
+              const wan = Math.round((data.revenue / 10000) * 10) / 10;
               const items = [
-                ["活跃用户", String(data.activeUsers)],
-                ["营收", String(data.revenue)],
+                ["活跃用户", Number(data.activeUsers).toLocaleString("en-US")],
+                ["营收", String(wan) + "万"],
+                ["错误率", (Math.round(data.errorRate * 1000) / 10) + "%"],
                 ["区域", data.region],
                 ["可用性", data.uptimeLabel]
               ];
@@ -206,6 +210,12 @@
           });
         });
     }
+
+    window.__locusExpect = [
+      { path: "/api/users", selector: "#users-region" },
+      { path: "/api/stats", selector: "#stats-region" },
+      { path: "/api/posts/88021", selector: "#post-region" }
+    ];
 
     window.__demoReady = Promise.all([loadUsers(), loadStats(), loadPost()])
       .then(() => { window.__demoLoaded = true; })
