@@ -1222,13 +1222,16 @@
 .url-actions { display: flex; gap: 6px; margin: 0; flex: none; flex-wrap: wrap; }
 .res-meta { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 0 0 8px; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
 .subh { font-size: 11px; color: var(--muted); margin: 8px 0 4px; }
-.url-actions .btn { width: auto; height: 26px; padding: 0 8px; font-size: 11px; border: 1px solid var(--line); background: var(--raised); }
 .kv { width: 100%; border-collapse: collapse; font-size: 11px; margin-bottom: 8px; }
 .kv td { padding: 3px 0; vertical-align: top; }
 .kv td.k { color: var(--muted); padding-right: 12px; white-space: nowrap; }
 .kv td.v { word-break: break-all; font-family: "IBM Plex Mono", ui-monospace, monospace; }
 .sec { margin-top: 12px; }
-.sec-h { font-size: 11px; color: #cfc8bb; margin-bottom: 6px; font-weight: 650; letter-spacing: .04em; }
+.sec-h { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 11px; color: #cfc8bb; margin-bottom: 6px; font-weight: 650; letter-spacing: .04em; }
+.sec-h .btn, .url-actions .btn { width: auto; height: 26px; padding: 0 8px; font-size: 11px; letter-spacing: 0; font-weight: 500; border: 1px solid var(--line); background: var(--raised); }
+.sec-h .btn:disabled { opacity: .4; cursor: not-allowed; }
+.sec-h .btn.copied { color: var(--teal); border-color: rgba(46,196,182,.7); }
+.tip-wrap { display: inline-flex; }
 .pre {
   background: #0c0e13; border: 1px solid var(--line); border-radius: 8px;
   padding: 8px; font-family: "IBM Plex Mono", ui-monospace, monospace; font-size: 11px;
@@ -1749,9 +1752,17 @@
     return (Math.round((n / (1024 * 1024)) * 10) / 10) + " MB";
   }
 
+  function copyButton(act, id, label, enabled, emptyTip) {
+    if (!enabled) {
+      return '<span class="tip-wrap" tabindex="0" data-tip="' + esc(emptyTip) + '">' +
+        '<button type="button" class="btn" data-act="' + act + '" data-id="' + esc(id) + '" disabled aria-label="' + esc(label) + '">' + esc(label) + "</button>" +
+        "</span>";
+    }
+    return '<button type="button" class="btn" data-act="' + act + '" data-id="' + esc(id) + '" aria-label="' + esc(label) + '">' + esc(label) + "</button>";
+  }
+
   function renderDetails(rec) {
     if (!rec) return '<div class="empty"><strong>点击左侧请求查看详情</strong></div>';
-    const q = parseQuery(rec.url);
     const headers = Object.entries(rec.requestHeaders || {});
     const resHeaders = Object.entries(rec.responseHeaders || {});
     const full = rec.url || "";
@@ -1759,6 +1770,8 @@
     const shortened = shown !== full;
     const sc = statusClass(rec.status, rec.error);
     const statusText = rec.error && !rec.status ? "ERR" : String(rec.status || "—");
+    const paramsText = formatRequestParams(rec);
+    const resultText = formatResponseBody(rec);
     return (
       '<div class="urlbar">' +
         '<div class="urlbar-copy">' +
@@ -1771,12 +1784,15 @@
         "</div>" +
       "</div>" +
       '<div class="detail-body">' +
-        '<div class="sec"><div class="sec-h">请求参数</div>' +
-          '<div class="subh">查询参数</div>' + kvTable(q) +
-          '<div class="subh">请求头</div>' + kvTable(headers) +
-          '<div class="subh">请求体</div>' + prettyBody(rec.requestBody, rec.requestBodyTruncated) +
+        '<div class="sec"><div class="sec-h"><span>请求参数</span>' +
+          copyButton("copy-params", rec.id, "复制请求参数", paramsText != null, "无请求参数") +
         "</div>" +
-        '<div class="sec"><div class="sec-h">响应结果</div>' +
+          (paramsText == null ? '<div class="empty" style="padding:8px 0">（无）</div>' : '<div class="pre">' + esc(paramsText) + "</div>") +
+          '<div class="subh">请求头</div>' + kvTable(headers) +
+        "</div>" +
+        '<div class="sec"><div class="sec-h"><span>响应结果</span>' +
+          copyButton("copy-result", rec.id, "复制请求结果", !!resultText, "无响应结果") +
+        "</div>" +
           '<div class="res-meta">' +
             '<span class="chip ' + esc((rec.method || "").toLowerCase()) + '">' + esc(rec.method) + "</span>" +
             '<span class="chip ' + sc + '">' + esc(statusText) + "</span>" +
@@ -1787,7 +1803,7 @@
           (rec.error ? '<div class="reason" style="color:#ff7a45">错误：' + esc(rec.error) + "</div>" : "") +
           fieldDetailSection(rec.id) +
           '<div class="subh">响应头</div>' + kvTable(resHeaders) +
-          '<div class="subh">响应体</div>' + prettyBody(rec.responseBody, rec.responseBodyTruncated) +
+          '<div class="subh">响应体</div>' + (resultText ? '<div class="pre">' + esc(resultText) + "</div>" : prettyBody(rec.responseBody, rec.responseBodyTruncated)) +
         "</div>" +
       "</div>"
     );
@@ -1839,34 +1855,82 @@
     } else obj[key] = value;
   }
 
-  function formatRequestParams(rec) {
-    const query = {};
-    parseQuery(rec.url).forEach(function (pair) {
-      assignParam(query, pair[0], pair[1]);
-    });
-    let body = rec.requestBody;
-    if (body == null || body === "") body = null;
-    else {
-      const raw = String(body);
-      const trimmed = raw.trim();
-      if ((trimmed.charAt(0) === "{" && trimmed.charAt(trimmed.length - 1) === "}") ||
-          (trimmed.charAt(0) === "[" && trimmed.charAt(trimmed.length - 1) === "]")) {
-        try { body = JSON.parse(trimmed); } catch (_) { body = raw; }
-      } else if (trimmed.indexOf("=") !== -1 && trimmed.indexOf(" ") === -1 && !trimmed.startsWith("[")) {
-        try {
-          const sp = new URLSearchParams(trimmed);
-          const keys = [...sp.keys()];
-          if (keys.length) {
-            const obj = {};
-            sp.forEach(function (v, k) { assignParam(obj, k, v); });
-            body = obj;
-          }
-        } catch (_) {}
-      }
+  function headerValue(headers, name) {
+    if (!headers) return "";
+    const want = String(name || "").toLowerCase();
+    const keys = Object.keys(headers);
+    for (let i = 0; i < keys.length; i++) {
+      if (keys[i].toLowerCase() === want) return String(headers[keys[i]] || "");
     }
-    const out = { query: query, body: body };
-    if (rec.requestBodyTruncated) out.bodyTruncated = true;
-    return JSON.stringify(out, null, 2);
+    return "";
+  }
+
+  function queryObject(url) {
+    const obj = {};
+    parseQuery(url).forEach(function (pair) { assignParam(obj, pair[0], pair[1]); });
+    return obj;
+  }
+
+  function parseMaybeJson(text) {
+    const trimmed = String(text || "").trim();
+    if (!trimmed || (trimmed.charAt(0) !== "{" && trimmed.charAt(0) !== "[")) return null;
+    try { return JSON.parse(trimmed); } catch (_) { return null; }
+  }
+
+  function parseUrlEncoded(text) {
+    const obj = {};
+    let count = 0;
+    try {
+      const sp = new URLSearchParams(String(text || ""));
+      sp.forEach(function (value, key) {
+        assignParam(obj, key, value);
+        count++;
+      });
+    } catch (_) { return null; }
+    return count ? obj : null;
+  }
+
+  function bodyIsPresent(rec) {
+    return rec && rec.requestBody != null && String(rec.requestBody) !== "";
+  }
+
+  function usesRequestBody(rec) {
+    const method = String((rec && rec.method) || "GET").toUpperCase();
+    if (method === "GET" || method === "HEAD") return false;
+    return bodyIsPresent(rec);
+  }
+
+  function formatRequestParams(rec) {
+    if (!rec) return null;
+    if (!usesRequestBody(rec)) {
+      const query = queryObject(rec.url);
+      if (!Object.keys(query).length) return null;
+      return JSON.stringify(query, null, 2);
+    }
+    const raw = String(rec.requestBody);
+    const kind = rec.requestBodyKind || "";
+    const ct = headerValue(rec.requestHeaders, "content-type");
+    if (kind === "form" || /multipart\/form-data/i.test(ct)) {
+      const fields = parseMaybeJson(raw);
+      if (!fields || typeof fields !== "object" || !Object.keys(fields).length) return null;
+      return JSON.stringify(fields, null, 2);
+    }
+    if (kind === "json" || /json/i.test(ct)) {
+      const parsed = parseMaybeJson(raw);
+      if (parsed !== null) return JSON.stringify(parsed, null, 2);
+    }
+    if (kind === "urlencoded" || /x-www-form-urlencoded/i.test(ct)) {
+      const fields = parseUrlEncoded(raw);
+      if (!fields) return null;
+      return JSON.stringify(fields, null, 2);
+    }
+    const asJson = parseMaybeJson(raw);
+    if (asJson !== null) return JSON.stringify(asJson, null, 2);
+    if (raw.indexOf("=") !== -1 && raw.indexOf("\n") === -1) {
+      const fields = parseUrlEncoded(raw);
+      if (fields) return JSON.stringify(fields, null, 2);
+    }
+    return raw;
   }
 
   function formatResponseBody(rec) {
@@ -1986,8 +2050,8 @@
 
   function bindActionHints(panel) {
     function buttonFrom(target) {
-      const btn = target && target.closest && target.closest("button[data-tip]");
-      return btn && panel.contains(btn) ? btn : null;
+      const el = target && target.closest && target.closest("[data-tip]");
+      return el && panel.contains(el) ? el : null;
     }
     panel.addEventListener("pointerover", function (e) {
       const btn = buttonFrom(e.target);
@@ -2227,6 +2291,27 @@
           const shown = displayUrl(full);
           if (act === "copy-full") copyText(full, "已复制完整地址");
           else copyText(shown, "已复制请求地址");
+          return;
+        }
+        if (act === "copy-params" || act === "copy-result") {
+          if (btn.disabled) return;
+          const id = btn.getAttribute("data-id") || state.selectedId;
+          const rec = state.records.find(function (r) { return r.id === id; }) || null;
+          if (!rec) { toast("没有可复制的请求"); return; }
+          const text = act === "copy-params" ? formatRequestParams(rec) : formatResponseBody(rec);
+          if (text == null || text === "") {
+            toast(act === "copy-params" ? "无请求参数" : "无响应结果");
+            return;
+          }
+          const previous = btn.textContent;
+          btn.textContent = "已复制";
+          btn.classList.add("copied");
+          clearTimeout(btn._locusFlash);
+          btn._locusFlash = setTimeout(function () {
+            btn.textContent = previous;
+            btn.classList.remove("copied");
+          }, 900);
+          copyText(text, act === "copy-params" ? "已复制请求参数" : "已复制请求结果");
           return;
         }
         if (act === "curl") {
@@ -2637,6 +2722,10 @@
     else if (act === "params") text = formatRequestParams(rec);
     else if (act === "result") text = formatResponseBody(rec);
     else return;
+    if (text == null || text === "") {
+      toast(act === "params" ? "无请求参数" : "无响应结果");
+      return;
+    }
     copyText(text, copyActionMessage(act));
   }
 

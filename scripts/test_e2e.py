@@ -411,11 +411,10 @@ def main() -> int:
             check(
                 "copied_params",
                 isinstance(params_obj, dict)
-                and params_obj.get("query", {}).get("dept") == "lab"
-                and params_obj.get("query", {}).get("limit") == "3"
-                and isinstance(params_obj.get("body"), dict)
-                and params_obj["body"].get("source") == "demo"
-                and params_obj["body"].get("include") == "profile"
+                and params_obj.get("source") == "demo"
+                and params_obj.get("include") == "profile"
+                and "query" not in params_obj
+                and "body" not in params_obj
                 and "\n" in copied_params,
                 copied_params,
             )
@@ -632,6 +631,14 @@ def main() -> int:
                 timeout=3000,
             )
             check("selection_restored_after_filter", True, "")
+            page.evaluate(
+                """() => {
+                  const tip = document.querySelector('locus-root')?.shadowRoot?.querySelector('.tooltip');
+                  if (tip) tip.hidden = true;
+                }"""
+            )
+            page.screenshot(path=str(SHOT / "detail-copy-buttons.png"), full_page=False)
+            print("wrote", SHOT / "detail-copy-buttons.png")
             page.screenshot(path=str(SHOT / "request-details.png"), full_page=False)
             print("wrote", SHOT / "request-details.png")
 
@@ -741,6 +748,129 @@ def main() -> int:
             page.wait_for_function(
                 """() => document.querySelector('locus-root')?.getAttribute('data-locus-min-ms') === '0'""",
                 timeout=4000,
+            )
+
+            def click_exact_url(text):
+                page.evaluate(
+                    """(text) => {
+                      const urls = [...document.querySelector('locus-root').shadowRoot.querySelectorAll('.row .url')];
+                      const el = urls.find((node) => node.textContent === text);
+                      if (!el) throw new Error('missing row ' + text);
+                      el.click();
+                    }""",
+                    text,
+                )
+                page.wait_for_timeout(200)
+
+            def wait_exact_url(text):
+                page.wait_for_function(
+                    """(text) => {
+                      const urls = [...(document.querySelector('locus-root')?.shadowRoot?.querySelectorAll('.row .url') || [])];
+                      return urls.some((node) => node.textContent === text);
+                    }""",
+                    arg=text,
+                    timeout=8000,
+                )
+
+            click_exact_url("/api/posts/88021")
+            params_btn = page.locator("locus-root button[data-act=copy-params]")
+            check("params_disabled_without_query", params_btn.is_disabled(), params_btn.get_attribute("disabled") or "")
+            page.locator("locus-root .tip-wrap").hover()
+            page.locator("locus-root .hint").wait_for(state="visible", timeout=3000)
+            check("params_disabled_tooltip", page.locator("locus-root .hint").inner_text().strip() == "无请求参数", page.locator("locus-root .hint").inner_text())
+            page.mouse.move(24, 72)
+
+            page.evaluate(
+                """async () => {
+                  await fetch('/api/posts/88021?tag=a&tag=b');
+                  const fd = new FormData();
+                  fd.append('name', '探针');
+                  fd.append('tag', 'a');
+                  fd.append('tag', 'b');
+                  fd.append('avatar', new File(['hi'], 'avatar.png', { type: 'image/png' }));
+                  await fetch('/api/echo?kind=form', { method: 'POST', body: fd });
+                  await fetch('/api/echo?kind=blob', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: new Blob([JSON.stringify({ via: 'blob' })], { type: 'application/json' })
+                  });
+                  await fetch(new Request('/api/echo?kind=request', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ via: 'request' })
+                  }));
+                  await new Promise((resolve, reject) => {
+                    const xhr = new XMLHttpRequest();
+                    xhr.open('POST', '/api/echo?kind=xhr');
+                    xhr.setRequestHeader('Content-Type', 'application/x-www-form-urlencoded');
+                    xhr.onload = () => resolve();
+                    xhr.onerror = () => reject(new Error('xhr failed'));
+                    const body = new URLSearchParams();
+                    body.append('city', '杭州');
+                    body.append('city', '苏州');
+                    xhr.send(body);
+                  });
+                }"""
+            )
+            for path in ("/api/posts/88021?tag=a&tag=b", "/api/echo?kind=form", "/api/echo?kind=blob", "/api/echo?kind=request", "/api/echo?kind=xhr"):
+                wait_exact_url(path)
+
+            click_exact_url("/api/posts/88021?tag=a&tag=b")
+            shown_query = page.locator("locus-root .details").inner_text()
+            check("details_show_get_query", '"tag"' in shown_query and "a" in shown_query and "b" in shown_query, shown_query[:300])
+            page.locator("locus-root button[data-act=copy-params]").click()
+            page.locator("locus-root .toast").wait_for(state="visible", timeout=3000)
+            get_params = json.loads(read_clipboard(page))
+            check("copy_get_query", get_params.get("tag") == ["a", "b"], str(get_params))
+            check("copy_get_query_toast", "已复制" in page.locator("locus-root .toast").inner_text(), page.locator("locus-root .toast").inner_text())
+
+            click_exact_url("/api/users?dept=lab&limit=3")
+            page.locator("locus-root button[data-act=copy-params]").click()
+            page.locator("locus-root .toast").wait_for(state="visible", timeout=3000)
+            post_params = json.loads(read_clipboard(page))
+            check("copy_post_json_body", post_params.get("source") == "demo" and post_params.get("include") == "profile", str(post_params))
+            check("copy_button_flash", page.locator("locus-root button[data-act=copy-params]").inner_text().strip() == "已复制", page.locator("locus-root button[data-act=copy-params]").inner_text())
+
+            click_exact_url("/api/echo?kind=form")
+            page.locator("locus-root button[data-act=copy-params]").click()
+            page.locator("locus-root .toast").wait_for(state="visible", timeout=3000)
+            form_params = json.loads(read_clipboard(page))
+            check(
+                "copy_form_fields",
+                form_params.get("name") == "探针" and form_params.get("tag") == ["a", "b"] and form_params.get("avatar") == "(file avatar.png)",
+                str(form_params),
+            )
+
+            click_exact_url("/api/echo?kind=blob")
+            page.locator("locus-root button[data-act=copy-params]").click()
+            page.locator("locus-root .toast").wait_for(state="visible", timeout=3000)
+            blob_params = json.loads(read_clipboard(page))
+            check("copy_blob_json", blob_params.get("via") == "blob", str(blob_params))
+
+            click_exact_url("/api/echo?kind=request")
+            page.locator("locus-root button[data-act=copy-params]").click()
+            page.locator("locus-root .toast").wait_for(state="visible", timeout=3000)
+            request_params = json.loads(read_clipboard(page))
+            check("copy_request_object", request_params.get("via") == "request", str(request_params))
+
+            click_exact_url("/api/echo?kind=xhr")
+            page.locator("locus-root button[data-act=copy-params]").click()
+            page.locator("locus-root .toast").wait_for(state="visible", timeout=3000)
+            xhr_params = json.loads(read_clipboard(page))
+            check("copy_xhr_form", xhr_params.get("city") == ["杭州", "苏州"], str(xhr_params))
+
+            click_exact_url("/api/users?dept=lab&limit=3")
+            page.locator("locus-root button[data-act=copy-result]").click()
+            page.locator("locus-root .toast").wait_for(state="visible", timeout=3000)
+            result_body = json.loads(read_clipboard(page))
+            result_users = result_body.get("users") if isinstance(result_body, dict) else None
+            copied_result_text = read_clipboard(page)
+            check(
+                "copy_result_button",
+                isinstance(result_users, list)
+                and any(u.get("name") == "林晓舟" for u in result_users)
+                and "\n" in copied_result_text,
+                copied_result_text[:300],
             )
 
             check("test_page_no_js_error", not errors, str(errors))

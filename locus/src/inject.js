@@ -59,35 +59,92 @@
     return out;
   }
 
-  function serializeBody(body) {
-    if (body == null) return null;
+  function headerFrom(headers, name) {
+    if (!headers) return "";
+    const want = String(name || "").toLowerCase();
     try {
-      if (typeof body === "string") return body;
+      if (typeof headers.get === "function") {
+        const direct = headers.get(name);
+        if (direct) return String(direct);
+      }
+    } catch (_) {}
+    const obj = headersToObject(headers);
+    const keys = Object.keys(obj);
+    for (let i = 0; i < keys.length; i++) {
+      if (keys[i].toLowerCase() === want) return String(obj[keys[i]] || "");
+    }
+    return "";
+  }
+
+  function assignField(obj, key, value) {
+    if (Object.prototype.hasOwnProperty.call(obj, key)) {
+      if (!Array.isArray(obj[key])) obj[key] = [obj[key]];
+      obj[key].push(value);
+    } else obj[key] = value;
+  }
+
+  function inferKind(text, contentType) {
+    const ct = String(contentType || "").toLowerCase();
+    if (ct.indexOf("json") !== -1) return "json";
+    if (ct.indexOf("application/x-www-form-urlencoded") !== -1) return "urlencoded";
+    if (ct.indexOf("multipart/form-data") !== -1) return "form";
+    const trimmed = String(text || "").trim();
+    if (trimmed.charAt(0) === "{" || trimmed.charAt(0) === "[") {
+      try { JSON.parse(trimmed); return "json"; } catch (_) {}
+    }
+    return "text";
+  }
+
+  function fileNote(value) {
+    if (typeof File !== "undefined" && value instanceof File) return "(file " + (value.name || "unnamed") + ")";
+    if (typeof Blob !== "undefined" && value instanceof Blob) return "(file)";
+    return "";
+  }
+
+  function textualBlob(blob, contentType) {
+    const t = String(blob.type || contentType || "").toLowerCase();
+    if (!t) return blob.size <= MAX_BODY;
+    return t.indexOf("text/") === 0 || t.indexOf("json") !== -1 || t.indexOf("xml") !== -1 ||
+      t.indexOf("javascript") !== -1 || t.indexOf("x-www-form-urlencoded") !== -1;
+  }
+
+  function captureBody(body, contentType) {
+    if (body == null || body === "") return Promise.resolve(null);
+    try {
+      if (typeof body === "string") return Promise.resolve({ text: body, kind: inferKind(body, contentType) });
       if (typeof URLSearchParams !== "undefined" && body instanceof URLSearchParams) {
-        return body.toString();
+        return Promise.resolve({ text: body.toString(), kind: "urlencoded" });
       }
       if (typeof FormData !== "undefined" && body instanceof FormData) {
-        const parts = [];
-        body.forEach(function (v, k) {
-          if (typeof Blob !== "undefined" && v instanceof Blob) {
-            parts.push(k + "=(blob " + (v.type || "application/octet-stream") + " " + v.size + "B)");
-          } else {
-            parts.push(k + "=" + String(v));
-          }
+        const fields = {};
+        body.forEach(function (value, key) {
+          assignField(fields, key, fileNote(value) || String(value));
         });
-        return parts.join("&");
+        return Promise.resolve({ text: JSON.stringify(fields), kind: "form" });
       }
       if (typeof Blob !== "undefined" && body instanceof Blob) {
-        return "[blob " + (body.type || "application/octet-stream") + " " + body.size + "B]";
+        const note = fileNote(body) || ("[blob " + (body.type || "application/octet-stream") + " " + body.size + "B]");
+        if (textualBlob(body, contentType) && typeof body.text === "function") {
+          return body.text().then(
+            function (text) { return { text: text, kind: inferKind(text, body.type || contentType) }; },
+            function () { return { text: note, kind: "binary" }; }
+          );
+        }
+        return Promise.resolve({ text: note, kind: "binary" });
       }
       if (body instanceof ArrayBuffer || (typeof ArrayBuffer !== "undefined" && ArrayBuffer.isView && ArrayBuffer.isView(body))) {
-        const len = body.byteLength != null ? body.byteLength : (body.buffer && body.buffer.byteLength);
-        return "[arraybuffer " + len + "B]";
+        const len = body.byteLength != null ? body.byteLength : 0;
+        return Promise.resolve({ text: "[arraybuffer " + len + "B]", kind: "binary" });
       }
-      return String(body);
+      return Promise.resolve({ text: String(body), kind: "text" });
     } catch (_) {
-      return "[unserializable body]";
+      return Promise.resolve({ text: "[unserializable body]", kind: "binary" });
     }
+  }
+
+  function queueBody(meta, body, contentType) {
+    if (body == null) return;
+    meta._bodyPromise = captureBody(body, contentType);
   }
 
   function parseFetchArgs(args) {
@@ -103,13 +160,14 @@
           const extra = headersToObject(init.headers);
           for (const k in extra) meta.requestHeaders[k] = extra[k];
         }
+        const ct = headerFrom(meta.requestHeaders, "content-type");
         if (init.body != null) {
-          meta.requestBody = serializeBody(init.body);
-        } else if (input.method && input.method.toUpperCase() !== "GET" && input.method.toUpperCase() !== "HEAD") {
+          queueBody(meta, init.body, ct);
+        } else if (meta.method !== "GET" && meta.method !== "HEAD") {
           try {
             const cloned = input.clone();
             meta._bodyPromise = cloned.text().then(
-              function (t) { return t; },
+              function (t) { return t ? { text: t, kind: inferKind(t, ct) } : null; },
               function () { return null; }
             );
           } catch (_) {}
@@ -121,7 +179,7 @@
         } catch (_) {}
         meta.method = (init.method || "GET").toUpperCase();
         meta.requestHeaders = headersToObject(init.headers);
-        if (init.body != null) meta.requestBody = serializeBody(init.body);
+        if (init.body != null) queueBody(meta, init.body, headerFrom(meta.requestHeaders, "content-type"));
       }
     } catch (_) {}
     return meta;
@@ -207,13 +265,14 @@
 
           const pending = meta._bodyPromise
             ? Promise.all([bodyPromise, meta._bodyPromise])
-            : bodyPromise.then(function (b) { return [b, meta.requestBody]; });
+            : bodyPromise.then(function (b) { return [b, null]; });
 
           pending.then(function (pair) {
             const responseBody = pair[0];
-            const requestBody = pair[1] != null ? pair[1] : meta.requestBody;
+            const captured = pair[1];
             finishRecord(meta, {
-              requestBody: requestBody,
+              requestBody: captured && captured.text != null ? captured.text : null,
+              requestBodyKind: captured && captured.kind ? captured.kind : "",
               status: status,
               statusText: statusText,
               responseHeaders: responseHeaders,
@@ -239,11 +298,12 @@
         function (err) {
           const duration = Math.round((performance.now() - t0) * 10) / 10;
           const attachBody = meta._bodyPromise
-            ? meta._bodyPromise.catch(function () { return meta.requestBody; })
-            : Promise.resolve(meta.requestBody);
-          attachBody.then(function (requestBody) {
+            ? meta._bodyPromise.catch(function () { return null; })
+            : Promise.resolve(null);
+          attachBody.then(function (captured) {
             finishRecord(meta, {
-              requestBody: requestBody,
+              requestBody: captured && captured.text != null ? captured.text : null,
+              requestBodyKind: captured && captured.kind ? captured.kind : "",
               status: 0,
               statusText: "",
               responseHeaders: {},
@@ -292,11 +352,17 @@
     try {
       const meta = xhrMeta.get(xhr);
       if (meta) {
-        meta.requestBody = serializeBody(body);
+        meta._bodyPromise = captureBody(body, headerFrom(meta.requestHeaders, "content-type"));
         meta.startedAt = Date.now();
         meta.t0 = performance.now();
         const onDone = function () {
+          const ready = meta._bodyPromise || Promise.resolve(null);
+          ready.then(function (captured) {
           try {
+            if (captured && captured.text != null) {
+              meta.requestBody = captured.text;
+              meta.requestBodyKind = captured.kind || "";
+            }
             const duration = Math.round((performance.now() - meta.t0) * 10) / 10;
             let responseBody = null;
             let error = null;
@@ -340,6 +406,7 @@
               error: error
             });
           } catch (_) {}
+          }, function () {});
         };
         xhr.addEventListener("loadend", onDone);
       }
