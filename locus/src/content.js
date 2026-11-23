@@ -56,6 +56,7 @@
     pickedEl: null,
     numbersOn: false,
     fieldHits: [],
+    urlRules: { keepQuery: true, rules: [] },
     selectedId: null,
     view: "list",
     filters: { q: "", method: "", status: "" },
@@ -1164,7 +1165,9 @@
   padding: 10px 12px 16px; background: #0e1118;
 }
 .details h3 { margin: 0 0 6px; font-size: 12px; color: #3dcfbf; font-weight: 650; }
-.details .full-url { font-family: "IBM Plex Mono", ui-monospace, monospace; font-size: 11px; word-break: break-all; color: #d5ddd3; margin-bottom: 8px; }
+.details .full-url { font-family: "IBM Plex Mono", ui-monospace, monospace; font-size: 11px; word-break: break-all; color: #d5ddd3; margin-bottom: 6px; }
+.details .full-url.raw { color: #8b9078; font-size: 10px; }
+.url-actions { display: flex; gap: 6px; margin: 0 0 8px; flex-wrap: wrap; }
 .kv { width: 100%; border-collapse: collapse; font-size: 11px; margin-bottom: 8px; }
 .kv td { padding: 2px 0; vertical-align: top; }
 .kv td.k { color: #8b9078; padding-right: 10px; white-space: nowrap; }
@@ -1649,14 +1652,32 @@
     return '<div class="sec"><div class="sec-h">字段路径</div>' + kvTable(rows) + "</div>";
   }
 
+  function displayUrl(url) {
+    const api = globalThis.LocusUrlRules;
+    if (!api) return url || "";
+    try {
+      return api.apply(url || "", state.urlRules);
+    } catch (_) {
+      return url || "";
+    }
+  }
+
   function renderDetails(rec) {
     if (!rec) return '<div class="empty">选择一条请求查看详情</div>';
     const q = parseQuery(rec.url);
     const headers = Object.entries(rec.requestHeaders || {});
     const resHeaders = Object.entries(rec.responseHeaders || {});
+    const full = rec.url || "";
+    const shown = displayUrl(full);
+    const shortened = shown !== full;
     return (
       "<h3>" + esc(rec.method) + " · " + esc(String(rec.status || (rec.error ? "失败" : ""))) + " · " + esc(String(rec.duration || 0)) + " ms</h3>" +
-      '<div class="full-url">' + esc(rec.url) + "</div>" +
+      '<div class="full-url">' + esc(shown) + "</div>" +
+      (shortened ? '<div class="full-url raw">' + esc(full) + "</div>" : "") +
+      '<div class="url-actions">' +
+        '<button type="button" class="btn" data-act="copy-url" data-id="' + esc(rec.id) + '">复制地址</button>' +
+        (shortened ? '<button type="button" class="btn" data-act="copy-full" data-id="' + esc(rec.id) + '">复制完整地址</button>' : "") +
+      "</div>" +
       '<div class="reason">' + esc(reasonText(rec.id)) + " · 来源 " + esc(rec.initiator || "") + "</div>" +
       (rec.error ? '<div class="reason" style="color:#ff7a45">错误：' + esc(rec.error) + "</div>" : "") +
       fieldDetailSection(rec.id) +
@@ -1786,6 +1807,7 @@
         '<div class="tabs"><button data-view="list" class="on">列表</button><button data-view="stats">统计</button></div>' +
         '<div class="actions">' +
           '<button class="btn" data-act="numbers" title="在页面上标出数字来自哪个字段">数字取值</button>' +
+          '<button class="btn" data-act="rules" title="配置复制请求地址时如何截断">地址截断</button>' +
           '<button class="btn" data-act="curl" title="把选中请求复制为 cURL">复制 cURL</button>' +
           '<button class="btn" data-act="export">导出 JSON</button>' +
           '<button class="btn danger" data-act="clear">清空</button>' +
@@ -1888,6 +1910,20 @@
         if (act === "annotate") { setAnnotate(!state.annotateOn); return; }
         if (act === "inspect") { setInspect(!state.inspectOn); return; }
         if (act === "numbers") { setNumbers(!state.numbersOn); return; }
+        if (act === "rules") {
+          try { chrome.runtime.sendMessage({ type: "open-options" }, function () { void chrome.runtime.lastError; }); } catch (_) {}
+          return;
+        }
+        if (act === "copy-url" || act === "copy-full") {
+          const id = btn.getAttribute("data-id") || state.selectedId;
+          const rec = state.records.find(function (r) { return r.id === id; }) || null;
+          if (!rec) { toast("没有可复制的请求"); return; }
+          const full = rec.url || "";
+          const shown = displayUrl(full);
+          if (act === "copy-full") copyText(full, "已复制完整地址");
+          else copyText(shown, "已复制请求地址");
+          return;
+        }
         if (act === "curl") {
           const rec = state.records.find(function (r) { return r.id === state.selectedId; }) || filteredRecords()[0];
           if (rec) copyText(toCurl(rec), "已复制 cURL"); else toast("没有可复制的请求");
@@ -1958,7 +1994,7 @@
           const on = r.id === state.selectedId ? " on" : "";
           return '<div class="row' + on + '" data-id="' + esc(r.id) + '" style="--c:' + colorFor(r.id) + '">' +
             '<span class="method chip ' + esc((r.method || "").toLowerCase()) + '">' + esc(r.method) + "</span>" +
-            '<span class="url" title="' + esc(r.url) + '">' + esc(urlPath(r.url)) + "</span>" +
+            '<span class="url" title="' + esc(r.url) + '">' + esc(listPath(r)) + "</span>" +
             '<span class="st ' + sc + '">' + esc(r.error && !r.status ? "ERR" : String(r.status)) + "</span>" +
             '<span class="dur">' + esc(String(r.duration || 0)) + "ms</span></div>";
         }).join("");
@@ -2226,11 +2262,12 @@
     ctx.innerHTML = recs.map(function (rec) {
       const head = '<div class="ctx-h" title="' + esc(rec.method || "") + " " + esc(rec.url || "") + '">' +
         esc(requestMenuLabel(rec)) + "</div>";
-      const buttons = [
-        ["url", "复制请求地址"],
-        ["params", "复制请求参数"],
-        ["result", "复制请求结果"]
-      ].map(function (pair) {
+      const fullAddr = rec.url || "";
+      const shownAddr = displayUrl(fullAddr);
+      const actions = [["url", "复制请求地址"]];
+      if (shownAddr !== fullAddr) actions.push(["full", "复制完整地址"]);
+      actions.push(["params", "复制请求参数"], ["result", "复制请求结果"]);
+      const buttons = actions.map(function (pair) {
         return '<button type="button" role="menuitem" data-act="' + pair[0] + '" data-id="' + esc(rec.id) + '">' + pair[1] + "</button>";
       }).join("");
       const fieldBtn = fieldHit && fieldHit.recordId === rec.id
@@ -2255,6 +2292,7 @@
 
   function copyActionMessage(act) {
     if (act === "url") return "已复制请求地址";
+    if (act === "full") return "已复制完整地址";
     if (act === "params") return "已复制请求参数";
     if (act === "result") return "已复制请求结果";
     if (act === "field") return "已复制字段路径";
@@ -2273,7 +2311,8 @@
       return;
     }
     let text = "";
-    if (act === "url") text = rec.url || "";
+    if (act === "url") text = displayUrl(rec.url || "");
+    else if (act === "full") text = rec.url || "";
     else if (act === "params") text = formatRequestParams(rec);
     else if (act === "result") text = formatResponseBody(rec);
     else return;
@@ -2592,11 +2631,34 @@
     } catch (_) {}
   }
 
+  function listPath(rec) {
+    const full = rec.url || "";
+    const shown = displayUrl(full);
+    if (shown && shown !== full) return shown;
+    return urlPath(full);
+  }
+
+  function loadUrlRules() {
+    try {
+      chrome.storage.sync.get("urlRules", function (data) {
+        void chrome.runtime.lastError;
+        if (globalThis.LocusUrlRules) state.urlRules = globalThis.LocusUrlRules.normalize(data && data.urlRules);
+        if (isTop && state.panelOpen) renderPanel(false);
+      });
+      chrome.storage.onChanged.addListener(function (changes, area) {
+        if (area !== "sync" || !changes.urlRules || !globalThis.LocusUrlRules) return;
+        state.urlRules = globalThis.LocusUrlRules.normalize(changes.urlRules.newValue);
+        if (isTop && state.panelOpen) renderPanel(false);
+      });
+    } catch (_) {}
+  }
+
   function boot() {
     startObserver();
     if (document.documentElement) ensureHost();
     bindWindowSignals();
     bindContextMenu();
+    loadUrlRules();
     updateDebug();
   }
 

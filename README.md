@@ -21,7 +21,7 @@ Locus 是一个从零编写的 Chrome 扩展（Manifest V3）。它会捕获当�
 - **统计**：按「方法 + 去查询串后的路径」分组（路径中的数字、UUID 等会归一成 `:id`），显示调用次数、平均/最大耗时、错误次数。
 - **检查模式**：点击页面上任意元素，列出与它或其祖先/子区域关联的请求。
 - **右键菜单**：在已标注区域上右键（标注开启时），或在检查模式里点选一个区域后再右键该区域，会出现复制菜单：
-  - **复制请求地址**：完整 URL
+  - **复制请求地址**：按「地址截断」规则处理。没有规则命中时仍是完整 URL。结果和完整地址不同时，菜单里还会出现 **复制完整地址**
   - **复制请求参数**：查询参数与请求体，整理成带缩进的 JSON（`query` + `body`；JSON 体会被解析，表单体会拆成键值）
   - **复制请求结果**：响应体；内容是 JSON 时会格式化缩进
   - 同一区域对应多条请求时，菜单按请求分组，先显示方法与路径，再给出上述三项
@@ -29,7 +29,15 @@ Locus 是一个从零编写的 Chrome 扩展（Manifest V3）。它会捕获当�
   - 复制成功后页面底部会出现短暂提示（例如「已复制请求地址」）
   - 右键落在标注区域之外、且没有落在已识别的字段上时，不会拦截页面自己的右键菜单
 - **数字取值**：面板或弹窗里打开「数字取值」后，页面上每个来自响应的数字旁边会标出 `请求路径 → 字段路径`（如 `/api/stats → data.activeUsers`）。关闭总开关时，把鼠标停在数字上也会出现同一条标签。能识别千分位（`48,291`）、`万`（`193.8万`）、`k`（`1.2k`）、百分号（`12.5%`）和 UTC 日期（时间戳写成 `2024-11-21`）。
-- **复制为 cURL / 导出 JSON / 清空**：在面板工具栏。
+- **地址截断**：在弹窗或请求面板里打开「地址截断设置」。可以添加多条规则，调整顺序，并单独停用。靠上的启用规则先匹配。
+  - **前缀**：去掉完整 URL 或路径开头的一段，例如 `https://skcados-test.iktapp.com/adosadminfront/apis`
+  - **标记**：保留标记第一次出现之后的内容。`/apis` 会把 `https://skcados-test.iktapp.com/adosadminfront/apis/dashboard/config/overview` 变成 `/dashboard/config/overview`
+  - **正则**：使用第一个命名捕获组，否则用第一个捕获组。没有捕获组的正则不会生效
+  - 每条规则可以限定域名。空着则对所有网站生效
+  - **保留查询参数**默认开启：截断结果自己不带 `?` 时，补上原地址的查询串。关掉后只留路径
+  - 设置页可以粘贴 URL 立刻看到复制结果；写错的正则会标出错误
+  - 请求列表面板在规则命中时显示截断后的地址，悬停仍能看到完整 URL。详情里可以「复制地址」和「复制完整地址」
+- **复制为 cURL / 导出 JSON / 清空**：在面板工具栏。cURL 始终使用完整 URL。
 
 扩展图标上的数字角标是当前标签页已捕获的请求条数。
 
@@ -65,7 +73,7 @@ python3 -m pip install playwright
 python3 scripts/test_e2e.py
 ```
 
-脚本会启动演示服务、用 DevTools 协议把 `locus/` 作为未打包扩展加载，打开演示页，检查捕获与区域对应，验证右键菜单复制出的地址、参数、响应正文和字段路径，并在评测页上检查精确率 / 召回率。单独重算指标可以用 `python3 scripts/eval_regions.py`。截图会写到 `screenshots/`（含 `context-menu.png` 和 `number-fields.png`）。对比数字在 `screenshots/eval-report.json`。
+脚本会启动演示服务、用 DevTools 协议把 `locus/` 作为未打包扩展加载，打开演示页，检查捕获与区域对应，验证右键菜单复制出的地址、参数、响应正文和字段路径，并在评测页上检查精确率 / 召回率。地址截断会先跑 `node scripts/test_url_rules.js`，再在设置页里用 `https://skcados-test.iktapp.com/adosadminfront/apis/dashboard/config/overview` 检查前缀、标记、正则、未命中和查询参数，然后在演示页上确认复制出的是截断地址、完整地址仍可复制。单独重算区域指标可以用 `python3 scripts/eval_regions.py`。截图会写到 `screenshots/`（含 `context-menu.png`、`number-fields.png` 和 `url-rules.png`）。对比数字在 `screenshots/eval-report.json`。
 
 说明：从 Chrome 137 起，正式版 Google Chrome 会忽略 `--load-extension`。脚本改用 DevTools 协议的 `Extensions.loadUnpacked`（需 `--enable-unsafe-extension-debugging`）加载未打包扩展。若使用 Chrome for Testing 或未品牌化的 Chromium，仍可用 `--load-extension`。
 
@@ -88,6 +96,7 @@ locus/                 # 用「加载已解压的扩展程序」选择这一层
   src/inject.js        # MAIN 世界，document_start 挂钩 fetch / XHR
   src/content.js       # ISOLATED 世界，转发记录、区域映射、标注、面板与右键菜单
   popup/               # 工具栏弹窗
+  options/             # 地址截断设置页
   icons/               # 16 / 48 / 128 PNG
 test/                  # 演示页、评测页、本地 API、score.js
 scripts/test_e2e.py    # Playwright 端到端验证

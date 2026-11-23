@@ -59,6 +59,10 @@
     });
   }
 
+  document.getElementById("url-rules").addEventListener("click", () => {
+    chrome.runtime.openOptionsPage();
+  });
+
   function disable(on) {
     annotate.disabled = panel.disabled = inspect.disabled = numbers.disabled = clearBtn.disabled = on;
   }
