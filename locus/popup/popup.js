@@ -6,7 +6,6 @@
 
   const annotate = document.getElementById("annotate");
   const panel = document.getElementById("panel");
-  const inspect = document.getElementById("inspect");
   const numbers = document.getElementById("numbers");
   const clearBtn = document.getElementById("clear");
   const stats = document.getElementById("stats");
@@ -48,7 +47,6 @@
     }
     annotate.checked = !!state.annotateOn;
     panel.checked = !!state.panelOpen;
-    inspect.checked = !!state.inspectOn;
     numbers.checked = !!state.numbersOn;
     const n = state.count || 0;
     const m = state.mapped || 0;
@@ -56,7 +54,6 @@
 
     annotate.addEventListener("change", () => send(tab.id, "set-annotate", annotate.checked));
     panel.addEventListener("change", () => send(tab.id, "set-panel", panel.checked));
-    inspect.addEventListener("change", () => send(tab.id, "set-inspect", inspect.checked));
     numbers.addEventListener("change", () => send(tab.id, "set-numbers", numbers.checked));
     clearBtn.addEventListener("click", async () => {
       await send(tab.id, "clear");
@@ -69,7 +66,7 @@
   });
 
   function disable(on) {
-    annotate.disabled = panel.disabled = inspect.disabled = numbers.disabled = clearBtn.disabled = on;
+    annotate.disabled = panel.disabled = numbers.disabled = clearBtn.disabled = on;
   }
 
   init();

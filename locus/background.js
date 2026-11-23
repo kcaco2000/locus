@@ -7,7 +7,7 @@ const tabUi = new Map();
 
 function getUi(tabId) {
   if (!tabUi.has(tabId)) {
-    tabUi.set(tabId, { annotateOn: false, panelOpen: false, inspectOn: false });
+    tabUi.set(tabId, { annotateOn: false, panelOpen: false });
   }
   return tabUi.get(tabId);
 }
@@ -72,7 +72,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     if (type === "get-tab-state") {
       const id = message.tabId;
       if (id == null) {
-        sendResponse({ records: [], ui: { annotateOn: false, panelOpen: false, inspectOn: false } });
+        sendResponse({ records: [], ui: { annotateOn: false, panelOpen: false } });
         return false;
       }
       sendResponse({

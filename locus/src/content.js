@@ -52,8 +52,6 @@
     mappings: new Map(),
     annotateOn: false,
     panelOpen: false,
-    inspectOn: false,
-    pickedEl: null,
     numbersOn: false,
     fieldHits: [],
     urlRules: { keepQuery: true, rules: [] },
@@ -145,8 +143,6 @@
         else if (cmd === "toggle-annotate") setAnnotate(!state.annotateOn);
         else if (cmd === "set-panel") setPanel(!!data.payload);
         else if (cmd === "toggle-panel") setPanel(!state.panelOpen);
-        else if (cmd === "set-inspect") setInspect(!!data.payload);
-        else if (cmd === "toggle-inspect") setInspect(!state.inspectOn);
         else if (cmd === "set-numbers") setNumbers(!!data.payload);
         else if (cmd === "toggle-numbers") setNumbers(!state.numbersOn);
         else if (cmd === "clear") clearAll();
@@ -783,6 +779,270 @@
     }
   }
 
+  function lowInfoValue(value) {
+    if (value == null) return true;
+    if (typeof value === "number") return !isFinite(value) || Math.abs(value) < 10;
+    const s = String(value).trim();
+    if (!s || s.length <= 1) return true;
+    if (/^\d{1,2}$/.test(s)) return true;
+    return ["男", "女", "未知", "其他", "是", "否", "有", "无", "居民身份证", "身份证", "户口本", "护照"].indexOf(s) !== -1;
+  }
+
+  function formsOf(value) {
+    if (typeof value === "number" && isFinite(value)) return numberForms(value);
+    if (value == null || typeof value === "object") return [];
+    const s = String(value).trim();
+    return s ? [s] : [];
+  }
+
+  function maskMatch(shown, raw) {
+    const s = String(shown || "").replace(/\s/g, "");
+    const v = String(raw || "").replace(/\s/g, "");
+    if (!s || !v || s === v) return s === v && !!s;
+    if (!/^\S\*+\S$/.test(s) || v.length < 6) return false;
+    return s.charAt(0) === v.charAt(0) && s.charAt(s.length - 1) === v.charAt(v.length - 1);
+  }
+
+  function cellParts(td) {
+    let text = "";
+    try { text = (td.innerText || "").replace(/\s+/g, " ").trim(); } catch (_) {}
+    let title = "";
+    try {
+      title = td.getAttribute("title") || "";
+      if (!title) {
+        const node = td.querySelector("[title]");
+        if (node) title = node.getAttribute("title") || "";
+      }
+    } catch (_) {}
+    return { el: td, text: text, title: String(title || "").trim() };
+  }
+
+  function matchHow(value, cell) {
+    const forms = formsOf(value);
+    const blobs = [];
+    if (cell.text) blobs.push(cell.text);
+    if (cell.title && cell.title !== cell.text) blobs.push(cell.title);
+    for (let i = 0; i < blobs.length; i++) {
+      const blob = blobs[i];
+      for (let j = 0; j < forms.length; j++) {
+        if (blob === forms[j]) return "exact";
+      }
+      if (maskMatch(blob, value)) return "mask";
+      const raw = String(value);
+      const clipped = blob.replace(/[…\.]+$/g, "");
+      if (clipped && clipped.length >= 4 && raw.indexOf(clipped) === 0 && clipped !== raw) return "prefix";
+    }
+    return "";
+  }
+
+  function findRecordArrays(node, path, out, depth) {
+    if (node == null || depth > 5) return;
+    if (Array.isArray(node)) {
+      const objs = [];
+      for (let i = 0; i < node.length && objs.length < 40; i++) {
+        const item = node[i];
+        if (item && typeof item === "object" && !Array.isArray(item)) objs.push(item);
+      }
+      if (objs.length >= 2 && Object.keys(objs[0]).length >= 2) out.push({ path: path || "records", items: objs });
+      return;
+    }
+    if (typeof node !== "object") return;
+    const keys = Object.keys(node);
+    for (let i = 0; i < keys.length; i++) {
+      findRecordArrays(node[keys[i]], path ? path + "." + keys[i] : keys[i], out, depth + 1);
+    }
+  }
+
+  function mainTableRows(table) {
+    const scope = table.querySelector(".el-table__body-wrapper") || table;
+    const rows = scope.querySelectorAll("tbody tr");
+    const out = [];
+    for (let i = 0; i < rows.length; i++) {
+      if (rows[i].querySelector("td")) out.push(rows[i]);
+    }
+    return out;
+  }
+
+  function tablesOnPage() {
+    const found = [];
+    const els = document.querySelectorAll(".el-table, table");
+    for (let i = 0; i < els.length; i++) {
+      const el = els[i];
+      if (el.closest && el.closest(".el-table__fixed, .el-table__fixed-right")) continue;
+      if (el.tagName === "TABLE" && el.closest && el.closest(".el-table")) continue;
+      if (!mainTableRows(el).length) continue;
+      found.push(el);
+    }
+    return found;
+  }
+
+  function scoreTableRow(row, item, arrayPath, index) {
+    const cells = row.querySelectorAll("td");
+    const infos = [];
+    for (let i = 0; i < cells.length; i++) infos.push(cellParts(cells[i]));
+    const keys = Object.keys(item);
+    let strong = 0;
+    const used = new Set();
+    const hits = [];
+    for (let k = 0; k < keys.length; k++) {
+      const key = keys[k];
+      const value = item[key];
+      if (value == null || typeof value === "object") continue;
+      let chosen = -1;
+      for (let c = 0; c < infos.length; c++) {
+        if (used.has(c)) continue;
+        const named = infos[c].el.getAttribute && infos[c].el.getAttribute("data-k");
+        if (named === key && matchHow(value, infos[c])) { chosen = c; break; }
+      }
+      if (chosen < 0) {
+        for (let c = 0; c < infos.length; c++) {
+          if (used.has(c)) continue;
+          if (!matchHow(value, infos[c])) continue;
+          chosen = c;
+          break;
+        }
+      }
+      if (chosen < 0) continue;
+      used.add(chosen);
+      if (!lowInfoValue(value)) strong++;
+      hits.push({
+        el: infos[chosen].el,
+        path: arrayPath + "[" + index + "]." + key,
+        text: infos[chosen].text || infos[chosen].title,
+        raw: String(value),
+        numeric: typeof value === "number",
+        score: lowInfoValue(value) ? 0.45 : 0.92
+      });
+    }
+    return { strong: strong, hits: hits };
+  }
+
+  function alignRecord(record) {
+    let data = null;
+    try { data = JSON.parse(record.responseBody || ""); } catch (_) { data = null; }
+    if (!data) return null;
+    const arrays = [];
+    findRecordArrays(data, "", arrays, 0);
+    if (!arrays.length) return null;
+    const tables = tablesOnPage();
+    let best = null;
+    for (let a = 0; a < arrays.length; a++) {
+      const arr = arrays[a];
+      for (let t = 0; t < tables.length; t++) {
+        const table = tables[t];
+        if (isTooLarge(table) || isOurNode(table)) continue;
+        const rows = mainTableRows(table);
+        const ranked = [];
+        for (let r = 0; r < rows.length; r++) {
+          let top = null;
+          for (let i = 0; i < arr.items.length; i++) {
+            const scored = scoreTableRow(rows[r], arr.items[i], arr.path, i);
+            if (scored.strong >= 2 && (!top || scored.strong > top.strong)) {
+              top = { row: r, index: i, strong: scored.strong, hits: scored.hits };
+            }
+          }
+          if (top) ranked.push(top);
+        }
+        ranked.sort(function (x, y) { return y.strong - x.strong; });
+        const usedRow = new Set();
+        const usedItem = new Set();
+        const chosen = [];
+        for (let i = 0; i < ranked.length; i++) {
+          if (usedRow.has(ranked[i].row) || usedItem.has(ranked[i].index)) continue;
+          usedRow.add(ranked[i].row);
+          usedItem.add(ranked[i].index);
+          chosen.push(ranked[i]);
+        }
+        if (chosen.length < 2) continue;
+        if (!best || chosen.length > best.rows) {
+          const hits = [];
+          for (let i = 0; i < chosen.length; i++) {
+            for (let j = 0; j < chosen[i].hits.length; j++) hits.push(chosen[i].hits[j]);
+          }
+          best = { table: table, rows: chosen.length, hits: hits, completedAt: record.completedAt || 0, record: record };
+        }
+      }
+    }
+    return best;
+  }
+
+  function dropInsideTable(recordId, tableEl) {
+    const m = state.mappings.get(recordId);
+    if (m) {
+      m.containers = (m.containers || []).filter(function (c) {
+        return !(c.el && overlaps(c.el, tableEl));
+      });
+      if (!m.containers.some(function (c) { return c.reason === "data"; })) {
+        const timing = m.containers.some(function (c) { return c.reason === "timing"; });
+        m.reason = timing ? "timing" : "";
+        m.confidence = timing ? 0.4 : 0;
+      }
+    }
+    state.fieldHits = state.fieldHits.filter(function (h) {
+      if (h.recordId !== recordId) return true;
+      return !(h.el && (tableEl === h.el || (tableEl.contains && tableEl.contains(h.el))));
+    });
+  }
+
+  function applyTableClaim(claim) {
+    const record = claim.record;
+    const tableEl = claim.table;
+    const m = getMapping(record.id);
+    const kept = (m.containers || []).filter(function (c) {
+      return c.el && c.reason === "data" && !overlaps(c.el, tableEl);
+    }).map(function (c) { return { el: c.el, confidence: c.confidence || 0.8 }; });
+    kept.push({ el: tableEl, confidence: 0.94 });
+    setDataMapping(record, kept, claim.hits.map(function (h) { return h.raw; }));
+    state.fieldHits = state.fieldHits.filter(function (h) {
+      if (h.recordId !== record.id) return true;
+      return !(h.el && (tableEl === h.el || tableEl.contains(h.el)));
+    });
+    for (let i = 0; i < claim.hits.length; i++) {
+      const h = claim.hits[i];
+      state.fieldHits.push({
+        el: h.el,
+        recordId: record.id,
+        path: h.path,
+        text: h.text,
+        raw: h.raw,
+        numeric: !!h.numeric,
+        score: h.score
+      });
+    }
+  }
+
+  function reconcileTables() {
+    state.fieldHits = state.fieldHits.filter(function (h) { return h.el && h.el.isConnected; });
+    const claims = [];
+    for (let i = 0; i < state.records.length; i++) {
+      const claim = alignRecord(state.records[i]);
+      if (claim) claims.push(claim);
+    }
+    const used = new Set();
+    for (let i = 0; i < claims.length; i++) {
+      if (used.has(i)) continue;
+      const group = [claims[i]];
+      used.add(i);
+      for (let j = i + 1; j < claims.length; j++) {
+        if (used.has(j)) continue;
+        if (overlaps(claims[i].table, claims[j].table)) {
+          group.push(claims[j]);
+          used.add(j);
+        }
+      }
+      group.sort(function (a, b) {
+        if (b.rows !== a.rows) return b.rows - a.rows;
+        return (b.completedAt || 0) - (a.completedAt || 0);
+      });
+      const winner = group[0];
+      applyTableClaim(winner);
+      for (let r = 0; r < state.records.length; r++) {
+        if (state.records[r].id === winner.record.id) continue;
+        dropInsideTable(state.records[r].id, winner.table);
+      }
+    }
+  }
+
   function matchRecord(record) {
     try {
     if (!record || (record.error && !record.responseBody)) return;
@@ -890,6 +1150,7 @@
     });
     setDataMapping(record, finalC, values);
     setFieldHits(record.id, keptHits);
+    try { reconcileTables(); } catch (_) {}
     } catch (err) {
       try {
         const host = document.querySelector(HOST_TAG);
@@ -946,6 +1207,7 @@
           const until = state.matchUntil.get(r.id);
           if (until && until >= now) matchRecord(r);
         }
+        try { reconcileTables(); } catch (_) {}
       }
 
       const recent = state.records.filter(function (r) {
@@ -1052,7 +1314,7 @@
   box-shadow: 0 0 0 1px rgba(0,0,0,.5);
   font-variant-numeric: tabular-nums;
 }
-.tooltip, .inspect-pop, .ctx, .panel, .toast, .num-tag, .num-hover {
+.tooltip, .ctx, .panel, .toast, .num-tag, .num-hover {
   background: var(--surface);
   color: var(--ink);
   border: 1px solid var(--line);
@@ -1075,18 +1337,6 @@
 .chip.put, .chip.patch { background: #5a3d8a; color: #fff; }
 .chip.delete, .chip.s5, .chip.fail { background: #8d2d32; color: #fff; }
 .chip.s3 { background: #1d5f8a; color: #fff; }
-.inspect-box {
-  position: absolute; border: 1.5px dashed var(--teal); border-radius: 6px;
-  background: rgba(46,196,182,.1); pointer-events: none; z-index: 2;
-}
-.inspect-pop {
-  position: absolute; pointer-events: auto; max-width: 360px; min-width: 220px;
-  border-radius: 12px; padding: 10px 12px; z-index: 4; font-size: 12px;
-}
-.inspect-pop h4 { margin: 0 0 8px; font-size: 12px; color: var(--teal); font-weight: 650; }
-.inspect-pop .empty { color: var(--muted); }
-.inspect-pop .ir { padding: 7px 2px; border-top: 1px solid var(--line); cursor: pointer; border-radius: 6px; }
-.inspect-pop .ir:hover { background: rgba(232,93,4,.14); }
 .panel {
   position: absolute; top: 64px; right: 16px; width: 740px; height: min(700px, calc(100vh - 88px));
   min-width: 340px; min-height: 280px; max-width: calc(100vw - 16px); max-height: calc(100vh - 16px);
@@ -1094,7 +1344,7 @@
   border-radius: 16px; overflow: hidden;
   --list-ratio: 0.4;
 }
-.panel[hidden], .tooltip[hidden], .hint[hidden], .inspect-box[hidden], .inspect-pop[hidden], .ctx[hidden], .num-hover[hidden] { display: none !important; }
+.panel[hidden], .tooltip[hidden], .hint[hidden], .ctx[hidden], .num-hover[hidden] { display: none !important; }
 .hint {
   position: absolute; z-index: 9; pointer-events: none; white-space: nowrap;
   padding: 4px 8px; border-radius: 8px; font-size: 12px; line-height: 1.3;
@@ -1304,8 +1554,6 @@
         '<div class="num-layer"></div>' +
         '<div class="num-hover" hidden></div>' +
         '<div class="tooltip" hidden></div>' +
-        '<div class="inspect-box" hidden></div>' +
-        '<div class="inspect-pop" hidden></div>' +
         '<div class="panel" hidden></div>' +
         '<div class="hint" role="tooltip" hidden></div>' +
         '<div class="ctx" hidden role="menu"></div>' +
@@ -1432,16 +1680,23 @@
       return;
     }
     const html = [];
-    const seen = new Set();
+    const best = new Map();
     for (let i = 0; i < state.fieldHits.length; i++) {
       const h = state.fieldHits[i];
-      if (!h.numeric || !h.el || !h.el.isConnected || seen.has(h.el)) continue;
+      if (!h.el || !h.el.isConnected) continue;
+      if (!h.numeric && lowInfoValue(h.raw != null ? h.raw : h.text)) continue;
+      const prev = best.get(h.el);
+      if (!prev || (h.score || 0) > (prev.score || 0)) best.set(h.el, h);
+    }
+    const seen = new Set();
+    best.forEach(function (h) {
+      if (seen.has(h.el)) return;
       seen.add(h.el);
       const rect = h.el.getBoundingClientRect();
-      if (rect.width < 2 && rect.height < 2) continue;
+      if (rect.width < 2 && rect.height < 2) return;
       const top = Math.max(2, rect.top - 16);
       html.push('<div class="num-tag" style="top:' + top + "px;left:" + Math.max(2, rect.left) + 'px">' + esc(fieldLabel(h)) + "</div>");
-    }
+    });
     layer.innerHTML = html.join("");
   }
 
@@ -1568,8 +1823,6 @@
     bindWindowSignals.done = true;
     window.addEventListener("scroll", scheduleOverlaySync, true);
     window.addEventListener("resize", scheduleOverlaySync, true);
-    document.addEventListener("mousemove", onInspectMove, true);
-    document.addEventListener("click", onInspectClick, true);
     let hoverRaf = 0;
     let hoverXY = null;
     document.addEventListener("mousemove", function (e) {
@@ -1969,7 +2222,6 @@
     const icons = {
       close: icon('<path d="M7 7l10 10M17 7L7 17"/>'),
       region: icon('<rect x="4.5" y="4.5" width="15" height="15" rx="2.5"/><path d="M4.5 10h15M10 4.5v15"/>'),
-      inspect: icon('<circle cx="11" cy="11" r="5.2"/><path d="M15 15.2L19.5 19.5"/>'),
       numbers: icon('<path d="M7 7h10M7 12h10M7 17h6"/>'),
       rules: icon('<path d="M4 8h16M4 16h16"/><circle cx="9" cy="8" r="2.1"/><circle cx="15" cy="16" r="2.1"/>'),
       curl: icon('<path d="M5 8l5 4-5 4M12 18h7"/>'),
@@ -2005,7 +2257,6 @@
         '<div class="tabs"><button type="button" data-view="list" class="on">列表</button><button type="button" data-view="stats">统计</button></div>' +
         '<div class="actions">' +
           tipBtn("annotate", "区域标注", icons.region) +
-          tipBtn("inspect", "检查模式", icons.inspect) +
           tipBtn("numbers", "数字取值", icons.numbers) +
           tipBtn("rules", "地址截断设置", icons.rules) +
           '<span class="sep"></span>' +
@@ -2279,7 +2530,6 @@
         }
         if (act === "close") { setPanel(false); return; }
         if (act === "annotate") { setAnnotate(!state.annotateOn); return; }
-        if (act === "inspect") { setInspect(!state.inspectOn); return; }
         if (act === "numbers") { setNumbers(!state.numbersOn); return; }
         if (act === "rules") {
           try { chrome.runtime.sendMessage({ type: "open-options" }, function () { void chrome.runtime.lastError; }); } catch (_) {}
@@ -2369,7 +2619,7 @@
     shadow().querySelectorAll(".tabs button").forEach(function (b) {
       b.classList.toggle("on", b.dataset.view === state.view);
     });
-    [["annotate", state.annotateOn], ["inspect", state.inspectOn], ["numbers", state.numbersOn]].forEach(function (pair) {
+    [["annotate", state.annotateOn], ["numbers", state.numbersOn]].forEach(function (pair) {
       const btn = shadow().querySelector('[data-act="' + pair[0] + '"]');
       if (btn) btn.classList.toggle("on", !!pair[1]);
     });
@@ -2440,26 +2690,6 @@
     renderPanel(false);
   }
 
-  /* -------------------- inspect mode -------------------- */
-
-  function requestsForElement(el) {
-    const found = [];
-    if (!el) return found;
-    for (let i = 0; i < state.records.length; i++) {
-      const rec = state.records[i];
-      const cons = liveContainers(rec.id);
-      for (let j = 0; j < cons.length; j++) {
-        const c = cons[j].el;
-        if (!c) continue;
-        if (c === el || c.contains(el) || el.contains(c)) {
-          found.push({ rec: rec, relation: c === el ? "自身" : c.contains(el) ? "祖先区域" : "子区域", index: i + 1 });
-          break;
-        }
-      }
-    }
-    return found;
-  }
-
   function pageElementAt(x, y) {
     const root = state.host && state.host.shadowRoot;
     const nodes = root ? root.querySelectorAll(".box, .overlays") : [];
@@ -2475,33 +2705,6 @@
     return el;
   }
 
-  function onInspectMove(e) {
-    if (!state.inspectOn) return;
-    if (isOurEvent(e) && !boxFromEvent(e)) return;
-    const box = shadow().querySelector(".inspect-box");
-    const el = pageElementAt(e.clientX, e.clientY);
-    if (!el || isOurNode(el)) {
-      box.hidden = true;
-      return;
-    }
-    const rect = el.getBoundingClientRect();
-    box.hidden = false;
-    box.style.top = rect.top + "px";
-    box.style.left = rect.left + "px";
-    box.style.width = rect.width + "px";
-    box.style.height = rect.height + "px";
-  }
-
-  function onInspectClick(e) {
-    if (!state.inspectOn) return;
-    if (isOurEvent(e) && !boxFromEvent(e)) return;
-    const el = pageElementAt(e.clientX, e.clientY);
-    if (!el) return;
-    e.preventDefault();
-    e.stopPropagation();
-    showInspectPop(el, e.clientX, e.clientY);
-  }
-
   function isOurEvent(e) {
     const host = state.host;
     if (!host) return false;
@@ -2512,34 +2715,6 @@
     } catch (_) {
       return false;
     }
-  }
-
-  function showInspectPop(el, x, y) {
-    const pop = shadow().querySelector(".inspect-pop");
-    if (!el || isOurNode(el)) {
-      pop.hidden = true;
-      return;
-    }
-    state.pickedEl = el;
-    const found = requestsForElement(el);
-    const cls = el.className && typeof el.className === "string" ? "." + el.className.trim().split(/\s+/).slice(0, 2).join(".") : "";
-    const label = (el.tagName || "").toLowerCase() + (el.id ? "#" + el.id : "") + cls;
-    let html = "<h4>检查 · " + esc(label) + "</h4>";
-    if (!found.length) html += '<div class="empty">未找到与该元素或其祖先关联的请求</div>';
-    else {
-      html += found.map(function (f) {
-        return '<div class="ir" data-id="' + esc(f.rec.id) + '">#' + f.index + " " + esc(f.rec.method) + " " +
-          esc(pathnameOnly(f.rec.url)) + " · " + esc(f.relation) + "</div>";
-      }).join("");
-    }
-    pop.innerHTML = html;
-    pop.hidden = false;
-    pop.style.left = Math.min(x + 10, window.innerWidth - 300) + "px";
-    pop.style.top = Math.min(y + 10, window.innerHeight - 160) + "px";
-    pop.onclick = function (ev) {
-      const ir = ev.target.closest && ev.target.closest(".ir");
-      if (ir) selectRequest(ir.getAttribute("data-id"), true);
-    };
   }
 
   /* -------------------- region context menu -------------------- */
@@ -2584,48 +2759,6 @@
     }
     const rect = menu.getBoundingClientRect();
     return e.clientX >= rect.left && e.clientX <= rect.right && e.clientY >= rect.top && e.clientY <= rect.bottom;
-  }
-
-  function elementUnderMenu(e) {
-    const path = e.composedPath ? e.composedPath() : [];
-    for (let i = 0; i < path.length; i++) {
-      const n = path[i];
-      if (!n || n.nodeType !== 1) continue;
-      if (n === document.documentElement || n === document.body) continue;
-      if (isOurNode(n)) continue;
-      return n;
-    }
-    let stack = [];
-    try { stack = document.elementsFromPoint(e.clientX, e.clientY) || []; } catch (_) { stack = []; }
-    for (let i = 0; i < stack.length; i++) {
-      const n = stack[i];
-      if (!n || isOurNode(n) || n === document.documentElement || n === document.body) continue;
-      return n;
-    }
-    return null;
-  }
-
-  function recordsForPickedContext(e) {
-    if (!state.inspectOn || !state.pickedEl || !state.pickedEl.isConnected) return [];
-    const el = elementUnderMenu(e);
-    const picked = state.pickedEl;
-    let inside = false;
-    try {
-      const rect = picked.getBoundingClientRect();
-      inside = e.clientX >= rect.left && e.clientX <= rect.right && e.clientY >= rect.top && e.clientY <= rect.bottom;
-    } catch (_) {}
-    const related = el && (el === picked || picked.contains(el) || el.contains(picked));
-    if (!inside && !related) return [];
-    let found = el ? requestsForElement(el) : [];
-    if (!found.length) found = requestsForElement(picked);
-    const seen = new Set();
-    const recs = [];
-    for (let i = 0; i < found.length; i++) {
-      if (seen.has(found[i].rec.id)) continue;
-      seen.add(found[i].rec.id);
-      recs.push(found[i].rec);
-    }
-    return recs;
   }
 
   function requestMenuLabel(rec) {
@@ -2744,7 +2877,7 @@
         e.stopPropagation();
         return;
       }
-      if (pathHasClass(e, "panel") || pathHasClass(e, "inspect-pop") || pathHasClass(e, "tooltip")) {
+      if (pathHasClass(e, "panel") || pathHasClass(e, "tooltip")) {
         state.ctxOpenedAt = 0;
         hideCtx(true);
         e.stopPropagation();
@@ -2772,14 +2905,6 @@
           showContextMenu([rec], e.clientX, e.clientY, fieldHit);
           return;
         }
-      }
-      const picked = recordsForPickedContext(e);
-      if (picked.length) {
-        e.preventDefault();
-        e.stopPropagation();
-        e.__locusCtxHandled = true;
-        showContextMenu(picked, e.clientX, e.clientY, fieldHit);
-        return;
       }
       state.ctxOpenedAt = 0;
       hideCtx(true);
@@ -2815,7 +2940,7 @@
     }, true);
     document.addEventListener("pointerup", function (e) {
       if (e.button !== 2 || e.__locusCtxHandled) return;
-      if (pathHasClass(e, "panel") || pathHasClass(e, "inspect-pop") || pathHasClass(e, "tooltip") || pathHasClass(e, "ctx")) return;
+      if (pathHasClass(e, "panel") || pathHasClass(e, "tooltip") || pathHasClass(e, "ctx")) return;
       const box = state.annotateOn ? boxFromEvent(e) : null;
       const fieldHit = fieldFromPoint(e.clientX, e.clientY);
       if (box && openBoxMenu(box, e.clientX, e.clientY, e)) {
@@ -2832,12 +2957,6 @@
           return;
         }
       }
-      const picked = recordsForPickedContext(e);
-      if (!picked.length) return;
-      e.preventDefault();
-      e.stopPropagation();
-      e.__locusCtxHandled = true;
-      showContextMenu(picked, e.clientX, e.clientY, fieldHit);
     }, true);
     document.addEventListener("contextmenu", onContextMenu, true);
   }
@@ -2880,29 +2999,11 @@
     updateDebug();
   }
 
-  function setInspect(on) {
-    state.inspectOn = !!on;
-    ensureHost();
-    if (!on) {
-      state.pickedEl = null;
-      state.ctxOpenedAt = 0;
-      hideCtx(true);
-      const sh = shadow();
-      sh.querySelector(".inspect-box").hidden = true;
-      sh.querySelector(".inspect-pop").hidden = true;
-    } else if (!state.annotateOn) {
-      setAnnotate(true);
-      return;
-    }
-    syncUi();
-    updateDebug();
-  }
-
   function syncUi() {
     try {
       chrome.runtime.sendMessage({
         type: "ui-state",
-        patch: { annotateOn: state.annotateOn, panelOpen: state.panelOpen, inspectOn: state.inspectOn, numbersOn: state.numbersOn }
+        patch: { annotateOn: state.annotateOn, panelOpen: state.panelOpen, numbersOn: state.numbersOn }
       }, function () { void chrome.runtime.lastError; });
     } catch (_) {}
   }
@@ -2932,7 +3033,6 @@
       ok: true,
       annotateOn: state.annotateOn,
       panelOpen: state.panelOpen,
-      inspectOn: state.inspectOn,
       numbersOn: state.numbersOn,
       count: state.records.length,
       mapped: state.records.filter(function (r) { return liveContainers(r.id).length > 0; }).length,
@@ -2948,8 +3048,6 @@
       else if (cmd === "toggle-annotate") setAnnotate(!state.annotateOn);
       else if (cmd === "set-panel") setPanel(!!message.payload);
       else if (cmd === "toggle-panel") setPanel(!state.panelOpen);
-      else if (cmd === "set-inspect") setInspect(!!message.payload);
-      else if (cmd === "toggle-inspect") setInspect(!state.inspectOn);
       else if (cmd === "set-numbers") setNumbers(!!message.payload);
       else if (cmd === "toggle-numbers") setNumbers(!state.numbersOn);
       else if (cmd === "clear") clearAll();
@@ -2957,7 +3055,7 @@
         sendResponse(getPublicState());
         return true;
       }
-      sendResponse({ ok: true, annotateOn: state.annotateOn, panelOpen: state.panelOpen, inspectOn: state.inspectOn, numbersOn: state.numbersOn });
+      sendResponse({ ok: true, annotateOn: state.annotateOn, panelOpen: state.panelOpen, numbersOn: state.numbersOn });
     } catch (err) {
       try { sendResponse({ ok: false, error: String(err) }); } catch (_) {}
     }
@@ -3023,7 +3121,7 @@
               reason: c.reason || ""
             };
           }),
-          fields: state.fieldHits.filter(function (h) { return h.recordId === r.id && h.numeric; }).map(function (h) {
+          fields: state.fieldHits.filter(function (h) { return h.recordId === r.id; }).slice(0, 160).map(function (h) {
             return { path: h.path, text: h.text, selector: cssPath(h.el) };
           })
         };
@@ -3031,7 +3129,6 @@
       host.setAttribute("data-locus-count", String(state.records.length));
       host.setAttribute("data-locus-annotate", state.annotateOn ? "1" : "0");
       host.setAttribute("data-locus-panel", state.panelOpen ? "1" : "0");
-      host.setAttribute("data-locus-inspect", state.inspectOn ? "1" : "0");
       host.setAttribute("data-locus-numbers", state.numbersOn ? "1" : "0");
       host.setAttribute("data-locus-min-ms", String(minDurationMs()));
       publishLayout(host.shadowRoot && host.shadowRoot.querySelector(".panel"));

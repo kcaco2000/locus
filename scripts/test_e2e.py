@@ -925,35 +925,6 @@ def main() -> int:
             check("context_menu_hidden_when_annotations_off", not off_visible, f"visible={off_visible}")
             page.keyboard.press("Escape")
 
-            # Inspect mode: pick a region, turn annotation boxes off, right-click the pick.
-            page.evaluate("() => window.postMessage({type:'__LOCUS_CMD_V1__', cmd:'set-inspect', payload:true}, '*')")
-            page.wait_for_function(
-                "() => document.querySelector('locus-root')?.getAttribute('data-locus-inspect') === '1'",
-                timeout=4000,
-            )
-            user_card = page.locator("#users .user").first
-            card_box = user_card.bounding_box()
-            pick_x = card_box["x"] + card_box["width"] / 2
-            pick_y = card_box["y"] + card_box["height"] / 2
-            page.mouse.click(pick_x, pick_y)
-            page.locator("locus-root .inspect-pop").wait_for(state="visible", timeout=4000)
-            page.evaluate("() => window.postMessage({type:'__LOCUS_CMD_V1__', cmd:'set-annotate', payload:false}, '*')")
-            page.wait_for_function(
-                "() => document.querySelector('locus-root')?.getAttribute('data-locus-annotate') === '0'",
-                timeout=4000,
-            )
-            page.evaluate(
-                """() => {
-                  const pop = document.querySelector('locus-root')?.shadowRoot?.querySelector('.inspect-pop');
-                  if (pop) pop.hidden = true;
-                }"""
-            )
-            page.mouse.click(pick_x, pick_y, button="right")
-            page.locator("locus-root .ctx").wait_for(state="visible", timeout=4000)
-            picked_menu = page.locator("locus-root .ctx").inner_text()
-            check("context_menu_inspect_pick", "/api/users" in picked_menu and "复制请求地址" in picked_menu, picked_menu)
-            page.mouse.click(24, 24)
-
             page.goto(BASE + "/eval.html", wait_until="domcontentloaded")
             page.wait_for_function("() => window.__evalLoaded === true", timeout=20000)
             time.sleep(3.2)
@@ -961,6 +932,24 @@ def main() -> int:
             print("eval score", json.dumps(eval_score, ensure_ascii=False))
             check("eval_precision", eval_score.get("precision", 0) >= 0.9, json.dumps(eval_score, ensure_ascii=False))
             check("eval_recall", eval_score.get("recall", 0) >= 0.9, json.dumps(eval_score, ensure_ascii=False))
+
+            page.goto(BASE + "/table.html", wait_until="domcontentloaded")
+            page.wait_for_function("() => window.__tableLoaded === true", timeout=20000)
+            time.sleep(2.4)
+            table_region = page.evaluate("() => window.__locusScore()")
+            table_fields = page.evaluate("() => window.__locusFieldScore()")
+            print("table region", json.dumps(table_region, ensure_ascii=False))
+            print("table fields", json.dumps(table_fields, ensure_ascii=False))
+            check("table_region_precision", table_region.get("precision") == 1 and table_region.get("fp") == 0, json.dumps(table_region, ensure_ascii=False))
+            check("table_region_recall", table_region.get("recall") == 1, json.dumps(table_region, ensure_ascii=False))
+            check("table_field_precision", table_fields.get("precision") == 1, json.dumps(table_fields, ensure_ascii=False))
+            check("table_field_recall", table_fields.get("recall") == 1, json.dumps(table_fields, ensure_ascii=False))
+            page.evaluate("() => window.postMessage({type:'__LOCUS_CMD_V1__', cmd:'set-annotate', payload:true}, '*')")
+            page.evaluate("() => window.postMessage({type:'__LOCUS_CMD_V1__', cmd:'set-numbers', payload:true}, '*')")
+            page.evaluate("() => window.postMessage({type:'__LOCUS_CMD_V1__', cmd:'set-panel', payload:false}, '*')")
+            time.sleep(0.4)
+            page.screenshot(path=str(SHOT / "table-after.png"), full_page=False)
+            print("wrote", SHOT / "table-after.png")
             baseline = {
                 "matcher": "before",
                 "note": "同一评测页上，改匹配算法之前测得的结果。",
