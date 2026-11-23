@@ -146,6 +146,12 @@
       const res = truncate(rec.responseBody);
       rec.responseBody = res.body;
       rec.responseBodyTruncated = res.truncated;
+      let duration = Number(rec.duration);
+      if (!isFinite(duration)) {
+        duration = rec.startedAt ? Math.max(0, Date.now() - rec.startedAt) : 0;
+      }
+      rec.duration = Math.round(Math.max(0, duration) * 10) / 10;
+      rec.pending = false;
       publish(rec);
     } catch (_) {}
   }
