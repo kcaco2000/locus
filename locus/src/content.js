@@ -1228,6 +1228,7 @@
 .kv td.v { word-break: break-all; font-family: "IBM Plex Mono", ui-monospace, monospace; }
 .sec { margin-top: 12px; }
 .sec-h { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 11px; color: #cfc8bb; margin-bottom: 6px; font-weight: 650; letter-spacing: .04em; }
+.sec-h.subline { margin-top: 10px; }
 .sec-h .btn, .url-actions .btn { width: auto; height: 26px; padding: 0 8px; font-size: 11px; letter-spacing: 0; font-weight: 500; border: 1px solid var(--line); background: var(--raised); }
 .sec-h .btn:disabled { opacity: .4; cursor: not-allowed; }
 .sec-h .btn.copied { color: var(--teal); border-color: rgba(46,196,182,.7); }
@@ -1790,9 +1791,7 @@
           (paramsText == null ? '<div class="empty" style="padding:8px 0">（无）</div>' : '<div class="pre">' + esc(paramsText) + "</div>") +
           '<div class="subh">请求头</div>' + kvTable(headers) +
         "</div>" +
-        '<div class="sec"><div class="sec-h"><span>响应结果</span>' +
-          copyButton("copy-result", rec.id, "复制请求结果", !!resultText, "无响应结果") +
-        "</div>" +
+        '<div class="sec"><div class="sec-h"><span>响应结果</span></div>' +
           '<div class="res-meta">' +
             '<span class="chip ' + esc((rec.method || "").toLowerCase()) + '">' + esc(rec.method) + "</span>" +
             '<span class="chip ' + sc + '">' + esc(statusText) + "</span>" +
@@ -1803,7 +1802,10 @@
           (rec.error ? '<div class="reason" style="color:#ff7a45">错误：' + esc(rec.error) + "</div>" : "") +
           fieldDetailSection(rec.id) +
           '<div class="subh">响应头</div>' + kvTable(resHeaders) +
-          '<div class="subh">响应体</div>' + (resultText ? '<div class="pre">' + esc(resultText) + "</div>" : prettyBody(rec.responseBody, rec.responseBodyTruncated)) +
+          '<div class="sec-h subline"><span>响应体</span>' +
+            copyButton("copy-result", rec.id, "复制请求结果", !!resultText, "无响应结果") +
+          "</div>" +
+          (resultText ? '<div class="pre">' + esc(resultText) + "</div>" : prettyBody(rec.responseBody, rec.responseBodyTruncated)) +
         "</div>" +
       "</div>"
     );
