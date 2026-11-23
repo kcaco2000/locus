@@ -1009,8 +1009,16 @@
   height: 100vh !important;
   pointer-events: none !important;
   z-index: 2147483646 !important;
+  --ink: #f4f1ea;
+  --muted: #a39e93;
+  --line: rgba(255,255,255,.1);
+  --surface: #14161c;
+  --raised: #1c1f27;
+  --sunken: #101218;
+  --accent: #e85d04;
+  --teal: #2ec4b6;
   font-family: "IBM Plex Sans", "Noto Sans SC", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, sans-serif;
-  color: #e8e6df;
+  color: var(--ink);
   line-height: 1.45;
   font-size: 13px;
 }
@@ -1018,227 +1026,210 @@
 .overlays { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
 .box {
   position: absolute;
-  border: 2px solid var(--c, #e85d04);
-  border-radius: 6px;
-  box-shadow: 0 0 0 1px rgba(0,0,0,.28), inset 0 0 0 1px rgba(255,255,255,.12);
-  background: color-mix(in srgb, var(--c, #e85d04) 8%, transparent);
+  border: 1.5px solid var(--c, var(--accent));
+  border-radius: 8px;
+  box-shadow: 0 0 0 1px rgba(0,0,0,.55), inset 0 0 0 1px rgba(255,255,255,.22);
+  background: color-mix(in srgb, var(--c, var(--accent)) 12%, transparent);
   pointer-events: auto;
   cursor: pointer;
-  transition: box-shadow .15s ease, background .15s ease;
+  transition: background .16s ease, box-shadow .16s ease;
 }
 .box:hover, .box.selected {
-  background: color-mix(in srgb, var(--c, #e85d04) 16%, transparent);
-  box-shadow: 0 0 0 1px rgba(0,0,0,.28), 0 0 16px color-mix(in srgb, var(--c, #e85d04) 55%, transparent);
+  background: color-mix(in srgb, var(--c, var(--accent)) 20%, transparent);
+  box-shadow: 0 0 0 1px rgba(0,0,0,.55), 0 8px 22px color-mix(in srgb, var(--c, var(--accent)) 35%, transparent);
 }
-.box.selected { border-width: 3px; }
+.box.selected { border-width: 2px; }
 .box.low { border-style: dashed; }
-.badges {
-  position: absolute;
-  top: -10px;
-  left: 8px;
-  display: flex;
-  gap: 4px;
-  pointer-events: auto;
-}
+.badges { position: absolute; top: -11px; left: 8px; display: flex; gap: 4px; pointer-events: auto; }
 .badge {
-  min-width: 18px;
-  height: 18px;
-  padding: 0 5px;
-  border-radius: 999px;
-  background: var(--c, #e85d04);
-  color: #fff;
-  font-size: 11px;
-  font-weight: 700;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  box-shadow: 0 1px 3px rgba(0,0,0,.4);
-  cursor: pointer;
+  min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px;
+  background: var(--c, var(--accent)); color: #fff; font-size: 11px; font-weight: 700;
+  display: inline-flex; align-items: center; justify-content: center; cursor: pointer;
+  border: 1px solid rgba(255,255,255,.45);
+  box-shadow: 0 0 0 1px rgba(0,0,0,.5);
   font-variant-numeric: tabular-nums;
 }
+.tooltip, .inspect-pop, .ctx, .panel, .toast, .num-tag, .num-hover {
+  background: var(--surface);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  box-shadow: 0 16px 40px rgba(0,0,0,.45), 0 0 0 1px rgba(0,0,0,.35);
+}
 .tooltip {
-  position: absolute;
-  pointer-events: none;
-  max-width: 360px;
-  background: #141821;
-  color: #e8e6df;
-  border: 1px solid rgba(255,255,255,.1);
-  border-radius: 8px;
-  padding: 8px 10px;
-  box-shadow: 0 8px 28px rgba(0,0,0,.4);
-  z-index: 3;
-  font-size: 12px;
+  position: absolute; pointer-events: none; max-width: 340px; border-radius: 10px;
+  padding: 8px 10px; z-index: 3; font-size: 12px;
 }
 .tooltip .row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
-.tooltip .path { color: #b8c0b0; word-break: break-all; margin-top: 4px; font-family: "IBM Plex Mono", "SF Mono", ui-monospace, monospace; font-size: 11px; }
-.tooltip .meta { color: #8b9078; margin-top: 4px; }
+.tooltip .path { color: #d9d3c7; word-break: break-all; margin-top: 6px; font-family: "IBM Plex Mono", ui-monospace, monospace; font-size: 11px; }
+.tooltip .meta { color: var(--muted); margin-top: 4px; }
 .chip {
-  display: inline-flex; align-items: center; padding: 1px 6px; border-radius: 4px;
-  font-size: 10px; font-weight: 700; letter-spacing: .04em; background: #2a3140; color: #d5ddd3;
+  display: inline-flex; align-items: center; justify-content: center; min-width: 36px;
+  padding: 1px 6px; border-radius: 999px; font-size: 10px; font-weight: 700; letter-spacing: .04em;
+  background: #2a2e38; color: #e7e2d8;
 }
-.chip.get, .chip.s2 { background: #0a9396; color: #fff; }
-.chip.post, .chip.s4 { background: #e85d04; color: #fff; }
-.chip.put, .chip.patch { background: #5a189a; color: #fff; }
-.chip.delete, .chip.s5, .chip.fail { background: #9b2226; color: #fff; }
-.chip.s3 { background: #0077b6; color: #fff; }
+.chip.get, .chip.s2 { background: #0f6e68; color: #fff; }
+.chip.post, .chip.s4 { background: #c45212; color: #fff; }
+.chip.put, .chip.patch { background: #5a3d8a; color: #fff; }
+.chip.delete, .chip.s5, .chip.fail { background: #8d2d32; color: #fff; }
+.chip.s3 { background: #1d5f8a; color: #fff; }
 .inspect-box {
-  position: absolute; border: 2px dashed #3dcfbf; border-radius: 4px;
-  background: rgba(61,207,191,.08); pointer-events: none; z-index: 2;
+  position: absolute; border: 1.5px dashed var(--teal); border-radius: 6px;
+  background: rgba(46,196,182,.1); pointer-events: none; z-index: 2;
 }
 .inspect-pop {
-  position: absolute; pointer-events: auto; max-width: 380px; min-width: 240px;
-  background: #141821; border: 1px solid rgba(255,255,255,.12); border-radius: 10px;
-  padding: 10px 12px; box-shadow: 0 12px 36px rgba(0,0,0,.45); z-index: 4; font-size: 12px;
+  position: absolute; pointer-events: auto; max-width: 360px; min-width: 220px;
+  border-radius: 12px; padding: 10px 12px; z-index: 4; font-size: 12px;
 }
-.inspect-pop h4 { margin: 0 0 8px; font-size: 12px; color: #3dcfbf; font-weight: 600; }
-.inspect-pop .empty { color: #8b9078; }
-.inspect-pop .ir { padding: 6px 0; border-top: 1px solid rgba(255,255,255,.06); cursor: pointer; }
-.inspect-pop .ir:hover { color: #ff7a45; }
+.inspect-pop h4 { margin: 0 0 8px; font-size: 12px; color: var(--teal); font-weight: 650; }
+.inspect-pop .empty { color: var(--muted); }
+.inspect-pop .ir { padding: 7px 2px; border-top: 1px solid var(--line); cursor: pointer; border-radius: 6px; }
+.inspect-pop .ir:hover { background: rgba(232,93,4,.14); }
 .panel {
-  position: absolute; top: 72px; right: 20px; width: 440px; height: min(680px, calc(100vh - 100px));
-  min-width: 320px; min-height: 240px; max-width: calc(100vw - 16px); max-height: calc(100vh - 16px);
+  position: absolute; top: 64px; right: 16px; width: 460px; height: min(700px, calc(100vh - 88px));
+  min-width: 340px; min-height: 280px; max-width: calc(100vw - 16px); max-height: calc(100vh - 16px);
   pointer-events: auto; display: flex; flex-direction: column;
-  background: #12151c; color: #e8e6df; border-radius: 14px;
-  border: 1px solid rgba(255,255,255,.08);
-  box-shadow: 0 18px 50px rgba(0,0,0,.48), 0 0 0 1px rgba(232,93,4,.18);
-  overflow: hidden;
+  border-radius: 16px; overflow: hidden;
 }
-.panel[hidden], .tooltip[hidden], .inspect-box[hidden], .inspect-pop[hidden], .ctx[hidden] { display: none !important; }
+.panel[hidden], .tooltip[hidden], .inspect-box[hidden], .inspect-pop[hidden], .ctx[hidden], .num-hover[hidden] { display: none !important; }
 .panel-head {
-  display: flex; align-items: center; gap: 8px; padding: 10px 12px;
-  background: linear-gradient(90deg, #1a140f 0%, #151a1c 60%);
-  cursor: grab; user-select: none; border-bottom: 1px solid rgba(255,255,255,.06);
+  display: flex; align-items: center; gap: 8px; padding: 10px 10px 10px 8px;
+  background: var(--raised); cursor: grab; user-select: none; border-bottom: 1px solid var(--line);
 }
 .panel-head:active { cursor: grabbing; }
+.grip {
+  width: 10px; height: 16px; flex: none; opacity: .7;
+  background:
+    radial-gradient(circle, #c8c2b6 1.1px, transparent 1.2px) 0 0 / 5px 5px;
+}
 .logo {
-  width: 22px; height: 22px; border-radius: 6px; flex: none;
-  background: conic-gradient(from 200deg, #e85d04, #0a9396, #e85d04);
-  display: grid; place-items: center; font-size: 11px; font-weight: 800; color: #fff;
+  width: 22px; height: 22px; border-radius: 7px; flex: none;
+  background: linear-gradient(145deg, #e85d04, #0f6e68);
+  display: grid; place-items: center; font-size: 12px; font-weight: 800; color: #fff;
 }
-.panel-head h1 { font-size: 13px; margin: 0; font-weight: 650; letter-spacing: .02em; flex: 1; }
-.panel-head .counts { font-size: 11px; color: #8b9078; margin-right: 4px; }
-.icon-btn {
-  appearance: none; border: 0; background: transparent; color: #c3c7b0;
-  width: 26px; height: 26px; border-radius: 6px; cursor: pointer; font-size: 14px;
+.head-copy { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+.panel-head h1 { font-size: 13px; margin: 0; font-weight: 680; letter-spacing: .01em; }
+.panel-head .counts { font-size: 11px; color: var(--muted); }
+.icon-btn, .btn {
+  appearance: none; border: 1px solid transparent; background: transparent; color: #d9d3c7;
+  width: 28px; height: 28px; border-radius: 8px; cursor: pointer;
+  display: inline-flex; align-items: center; justify-content: center; padding: 0;
+  transition: background .12s ease, color .12s ease, border-color .12s ease;
 }
-.icon-btn:hover { background: rgba(255,255,255,.08); color: #fff; }
-.toolbar { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 10px; border-bottom: 1px solid rgba(255,255,255,.06); align-items: center; }
-.toolbar input[type="search"] {
-  flex: 1 1 140px; min-width: 0; height: 28px; border-radius: 6px; border: 1px solid rgba(255,255,255,.1);
-  background: #1a1f2a; color: #e8e6df; padding: 0 8px; outline: none; font: inherit; font-size: 12px;
+.icon-btn:hover, .btn:hover { background: rgba(255,255,255,.08); color: #fff; }
+.icon-btn.on { background: rgba(232,93,4,.22); color: #ffc09a; border-color: rgba(232,93,4,.45); }
+.icon-btn.danger:hover { background: rgba(157,45,50,.35); color: #ffb4ae; }
+.toolbar, .toolrow {
+  display: flex; gap: 6px; align-items: center; padding: 8px 10px;
+  background: var(--surface); border-bottom: 1px solid var(--line);
 }
-.toolbar input[type="search"]:focus { border-color: #e85d04; }
-.toolbar select {
-  height: 28px; border-radius: 6px; border: 1px solid rgba(255,255,255,.1);
-  background: #1a1f2a; color: #e8e6df; font: inherit; font-size: 12px; padding: 0 4px;
+.toolbar input[type="search"], .toolbar select {
+  height: 30px; border-radius: 8px; border: 1px solid var(--line);
+  background: var(--sunken); color: var(--ink); font: inherit; font-size: 12px;
 }
-.tabs { display: flex; background: #1a1f2a; border-radius: 6px; padding: 2px; }
+.toolbar input[type="search"] { flex: 1 1 140px; min-width: 0; padding: 0 10px; outline: none; }
+.toolbar input[type="search"]:focus, .toolbar select:focus { border-color: var(--accent); }
+.toolbar select { padding: 0 6px; }
+.toolrow { padding-top: 0; }
+.tabs { display: flex; background: var(--sunken); border-radius: 9px; padding: 2px; border: 1px solid var(--line); }
 .tabs button {
-  appearance: none; border: 0; background: transparent; color: #8b9078;
-  height: 24px; padding: 0 10px; border-radius: 5px; cursor: pointer; font: inherit; font-size: 12px;
+  appearance: none; border: 0; background: transparent; color: var(--muted);
+  height: 26px; padding: 0 12px; border-radius: 7px; cursor: pointer; font: inherit; font-size: 12px;
 }
-.tabs button.on { background: #e85d04; color: #fff; }
-.actions { display: flex; gap: 4px; margin-left: auto; }
-.btn {
-  appearance: none; border: 1px solid rgba(255,255,255,.1); background: #1a1f2a; color: #e8e6df;
-  height: 28px; padding: 0 8px; border-radius: 6px; cursor: pointer; font: inherit; font-size: 11px;
+.tabs button.on { background: var(--raised); color: var(--ink); box-shadow: 0 1px 2px rgba(0,0,0,.3); }
+.actions { display: flex; gap: 2px; margin-left: auto; align-items: center; }
+.sep { width: 1px; height: 16px; background: var(--line); margin: 0 4px; }
+.body { flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--surface); }
+.list, .stats { flex: 1; min-height: 0; overflow: auto; }
+.list { padding: 4px 0; }
+.row, .srow {
+  display: grid; gap: 8px; align-items: center; cursor: pointer;
+  transition: background .12s ease;
 }
-.btn:hover { border-color: #e85d04; color: #fff; }
-.btn.on { background: #e85d04; color: #fff; border-color: #e85d04; }
-.btn.danger:hover { border-color: #9b2226; background: #3a1416; }
-.body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
-.list { flex: 1; min-height: 0; overflow: auto; padding: 4px 0; }
-.row {
-  display: grid; grid-template-columns: 54px 1fr 44px 52px; gap: 6px; align-items: center;
-  padding: 7px 12px; cursor: pointer; border-left: 3px solid transparent;
+.row { grid-template-columns: 52px 1fr 42px 56px; padding: 8px 12px; border-left: 2px solid transparent; }
+.row:hover, .srow:hover { background: rgba(255,255,255,.045); }
+.row.on { background: rgba(232,93,4,.12); border-left-color: var(--c, var(--accent)); }
+.row .url, .srow .ep {
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-family: "IBM Plex Mono", ui-monospace, monospace; font-size: 11.5px; color: #ddd6ca;
 }
-.row:hover { background: rgba(255,255,255,.04); }
-.row.on { background: rgba(232,93,4,.12); border-left-color: var(--c, #e85d04); }
-.row .method { font-size: 10px; font-weight: 700; text-align: center; }
-.row .url { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: "IBM Plex Mono", "SF Mono", ui-monospace, monospace; font-size: 11px; color: #cfd4c6; }
-.row .st, .row .dur { font-size: 11px; font-variant-numeric: tabular-nums; text-align: right; color: #8b9078; }
-.row .st.s2 { color: #3dcfbf; }
-.row .st.s4, .row .st.s5, .row .st.fail { color: #ff7a45; }
-.empty { padding: 28px 16px; text-align: center; color: #8b9078; font-size: 12px; }
+.row .st, .row .dur { font-size: 11px; font-variant-numeric: tabular-nums; text-align: right; color: var(--muted); }
+.row .st.s2 { color: var(--teal); }
+.row .st.s4, .row .st.s5, .row .st.fail { color: #ff8f70; }
+.empty { padding: 36px 20px; text-align: center; color: var(--muted); }
+.empty strong { display: block; color: var(--ink); font-size: 13px; margin-bottom: 4px; }
+.empty p { margin: 0; font-size: 12px; }
 .details {
-  flex: 0 0 46%; min-height: 120px; overflow: auto; border-top: 1px solid rgba(255,255,255,.08);
-  padding: 10px 12px 16px; background: #0e1118;
+  flex: 0 0 44%; min-height: 128px; overflow: auto;
+  border-top: 1px solid var(--line); padding: 12px 14px 18px; background: var(--sunken);
 }
-.details h3 { margin: 0 0 6px; font-size: 12px; color: #3dcfbf; font-weight: 650; }
-.details .full-url { font-family: "IBM Plex Mono", ui-monospace, monospace; font-size: 11px; word-break: break-all; color: #d5ddd3; margin-bottom: 6px; }
-.details .full-url.raw { color: #8b9078; font-size: 10px; }
+.details h3 { margin: 0 0 8px; font-size: 12px; color: var(--teal); font-weight: 650; }
+.details .full-url { font-family: "IBM Plex Mono", ui-monospace, monospace; font-size: 12px; word-break: break-all; color: #eee8de; margin-bottom: 4px; }
+.details .full-url.raw { color: var(--muted); font-size: 10px; margin-bottom: 8px; }
 .url-actions { display: flex; gap: 6px; margin: 0 0 8px; flex-wrap: wrap; }
+.url-actions .btn { width: auto; height: 26px; padding: 0 8px; font-size: 11px; border: 1px solid var(--line); background: var(--raised); }
 .kv { width: 100%; border-collapse: collapse; font-size: 11px; margin-bottom: 8px; }
-.kv td { padding: 2px 0; vertical-align: top; }
-.kv td.k { color: #8b9078; padding-right: 10px; white-space: nowrap; }
+.kv td { padding: 3px 0; vertical-align: top; }
+.kv td.k { color: var(--muted); padding-right: 12px; white-space: nowrap; }
 .kv td.v { word-break: break-all; font-family: "IBM Plex Mono", ui-monospace, monospace; }
-.sec { margin-top: 10px; }
-.sec-h { font-size: 11px; color: #b8c0b0; margin-bottom: 4px; font-weight: 650; display: flex; justify-content: space-between; }
+.sec { margin-top: 12px; }
+.sec-h { font-size: 11px; color: #cfc8bb; margin-bottom: 6px; font-weight: 650; letter-spacing: .04em; }
 .pre {
-  background: #161b24; border: 1px solid rgba(255,255,255,.06); border-radius: 8px;
+  background: #0c0e13; border: 1px solid var(--line); border-radius: 8px;
   padding: 8px; font-family: "IBM Plex Mono", ui-monospace, monospace; font-size: 11px;
-  white-space: pre-wrap; word-break: break-word; max-height: 240px; overflow: auto; color: #d5ddd3;
+  white-space: pre-wrap; word-break: break-word; max-height: 220px; overflow: auto; color: #e6e0d6;
 }
-.j-key { color: #3dcfbf; }
+.j-key { color: var(--teal); }
 .j-str { color: #f4a261; }
 .j-num { color: #e9c46a; }
 .j-bool, .j-null { color: #c77dff; }
-.j-toggle { cursor: pointer; color: #8b9078; margin-right: 4px; user-select: none; }
-.j-children { margin-left: 14px; border-left: 1px dashed rgba(255,255,255,.08); padding-left: 8px; }
+.j-toggle { cursor: pointer; color: var(--muted); margin-right: 4px; user-select: none; }
+.j-children { margin-left: 14px; border-left: 1px dashed rgba(255,255,255,.1); padding-left: 8px; }
 .j-children.closed { display: none; }
-.reason { font-size: 11px; color: #8b9078; margin: 6px 0; }
+.reason { font-size: 11px; color: var(--muted); margin: 4px 0 8px; }
 .stats { flex: 1; overflow: auto; }
 .srow {
-  display: grid; grid-template-columns: 54px 1fr 40px 70px 50px; gap: 6px; align-items: center;
-  padding: 8px 12px; border-bottom: 1px solid rgba(255,255,255,.04); cursor: pointer; font-size: 11px;
+  grid-template-columns: 52px 1fr 36px 78px 40px;
+  padding: 8px 12px; border-bottom: 1px solid rgba(255,255,255,.04); font-size: 11px;
 }
-.srow:hover { background: rgba(255,255,255,.04); }
-.srow .ep { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: "IBM Plex Mono", ui-monospace, monospace; color: #cfd4c6; }
-.shead { color: #8b9078; font-size: 10px; text-transform: uppercase; letter-spacing: .06em; }
+.shead { color: var(--muted); font-size: 10px; letter-spacing: .06em; cursor: default; }
 .resize {
-  position: absolute; right: 2px; bottom: 2px; width: 14px; height: 14px; cursor: nwse-resize;
-  background: linear-gradient(135deg, transparent 50%, #e85d04 50%);
-  opacity: .7; pointer-events: auto;
+  position: absolute; right: 0; bottom: 0; width: 22px; height: 22px; cursor: nwse-resize; pointer-events: auto;
+}
+.resize::before {
+  content: ""; position: absolute; right: 5px; bottom: 5px; width: 9px; height: 9px;
+  border-right: 2px solid #e85d04; border-bottom: 2px solid #e85d04; border-radius: 1px; opacity: .95;
 }
 .ctx {
-  position: absolute; min-width: 220px; max-width: 360px;
+  position: absolute; min-width: 210px; max-width: 340px;
   max-height: min(420px, calc(100vh - 16px)); overflow: auto;
-  pointer-events: auto; z-index: 7;
-  background: #141821; color: #e8e6df;
-  border: 1px solid rgba(255,255,255,.12); border-radius: 10px;
-  padding: 6px; box-shadow: 0 12px 36px rgba(0,0,0,.5);
+  pointer-events: auto; z-index: 7; border-radius: 12px; padding: 6px;
 }
 .ctx-h {
-  font-size: 11px; color: #d5ddd3; font-weight: 650; padding: 6px 8px 4px;
-  font-family: "IBM Plex Mono", "SF Mono", ui-monospace, monospace;
+  font-size: 11px; color: #d9d3c7; font-weight: 650; padding: 6px 8px 4px;
+  font-family: "IBM Plex Mono", ui-monospace, monospace;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
-.ctx-group + .ctx-group {
-  border-top: 1px solid rgba(255,255,255,.06);
-  margin-top: 4px; padding-top: 4px;
-}
+.ctx-group + .ctx-group { border-top: 1px solid var(--line); margin-top: 4px; padding-top: 4px; }
 .ctx button {
-  display: block; width: 100%; text-align: left; appearance: none;
-  border: 0; background: transparent; color: #e8e6df; font: inherit;
-  font-size: 13px; padding: 7px 8px; border-radius: 6px; cursor: pointer;
+  display: block; width: 100%; text-align: left; appearance: none; border: 0; background: transparent;
+  color: var(--ink); font: inherit; font-size: 13px; padding: 7px 8px; border-radius: 8px; cursor: pointer;
 }
-.ctx button:hover, .ctx button:focus { background: rgba(232,93,4,.2); color: #fff; outline: none; }
+.ctx button:hover, .ctx button:focus { background: rgba(232,93,4,.18); outline: none; }
 .num-layer { position: absolute; inset: 0; pointer-events: none; }
 .num-tag, .num-hover {
-  position: absolute; pointer-events: none; z-index: 4;
-  max-width: 280px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  background: #1a140f; color: #ffd7a8; border: 1px solid rgba(244,162,97,.7);
-  border-radius: 4px; font-size: 10px; line-height: 1.3; padding: 1px 5px;
-  box-shadow: 0 2px 8px rgba(0,0,0,.35);
+  position: absolute; pointer-events: none; z-index: 4; max-width: 260px;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  border-radius: 999px; font-size: 10px; font-weight: 650; line-height: 1.3;
+  padding: 2px 7px; color: #ffe7cc; background: #1a120c; border-color: rgba(244,162,97,.8);
 }
 .num-hover { z-index: 6; }
 .toast {
-  position: absolute; bottom: 18px; left: 50%; transform: translateX(-50%);
-  background: #1a1f2a; border: 1px solid #e85d04; color: #fff; padding: 6px 12px;
-  border-radius: 999px; font-size: 12px; pointer-events: none; z-index: 8;
+  position: absolute; bottom: 20px; left: 50%; transform: translateX(-50%);
+  padding: 7px 14px; border-radius: 999px; font-size: 12px; pointer-events: none; z-index: 8;
+  border-color: rgba(232,93,4,.7);
 }
 ::-webkit-scrollbar { width: 8px; height: 8px; }
-::-webkit-scrollbar-thumb { background: #2a3140; border-radius: 8px; }
+::-webkit-scrollbar-thumb { background: #343844; border-radius: 8px; }
 `;
 
   function ensureHost() {
@@ -1516,16 +1507,6 @@
     bindWindowSignals.done = true;
     window.addEventListener("scroll", scheduleOverlaySync, true);
     window.addEventListener("resize", scheduleOverlaySync, true);
-    document.addEventListener("keydown", function (e) {
-      if (!e.altKey || !e.shiftKey || e.ctrlKey || e.metaKey) return;
-      if (e.code === "KeyR") {
-        e.preventDefault();
-        setAnnotate(!state.annotateOn);
-      } else if (e.code === "KeyP" && isTop) {
-        e.preventDefault();
-        setPanel(!state.panelOpen);
-      }
-    }, true);
     document.addEventListener("mousemove", onInspectMove, true);
     document.addEventListener("click", onInspectClick, true);
     let hoverRaf = 0;
@@ -1791,26 +1772,44 @@
     toast("已导出 " + state.records.length + " 条请求");
   }
 
+  function icon(paths) {
+    return '<svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">' + paths + "</svg>";
+  }
+
   function panelSkeleton() {
+    const icons = {
+      close: icon('<path d="M7 7l10 10M17 7L7 17"/>'),
+      region: icon('<rect x="4.5" y="4.5" width="15" height="15" rx="2.5"/><path d="M4.5 10h15M10 4.5v15"/>'),
+      inspect: icon('<circle cx="11" cy="11" r="5.2"/><path d="M15 15.2L19.5 19.5"/>'),
+      numbers: icon('<path d="M7 7h10M7 12h10M7 17h6"/>'),
+      rules: icon('<path d="M4 8h16M4 16h16"/><circle cx="9" cy="8" r="2.1"/><circle cx="15" cy="16" r="2.1"/>'),
+      curl: icon('<path d="M5 8l5 4-5 4M12 18h7"/>'),
+      export: icon('<path d="M12 4v10M8 10l4 4 4-4M5 20h14"/>'),
+      clear: icon('<path d="M5 8h14M9 8V6h6v2M8.5 8l.8 11h5.4l.8-11"/>')
+    };
     return (
       '<div class="panel-head">' +
-        '<div class="logo">L</div><h1>Locus</h1>' +
-        '<span class="counts" data-role="counts"></span>' +
-        '<button class="icon-btn" data-act="annotate" title="切换区域标注（Alt+Shift+R）">◉</button>' +
-        '<button class="icon-btn" data-act="inspect" title="检查模式：点击页面元素查看关联请求">＋</button>' +
-        '<button class="icon-btn" data-act="close" title="关闭面板">✕</button>' +
+        '<span class="grip" title="拖动面板"></span>' +
+        '<div class="logo">L</div>' +
+        '<div class="head-copy"><h1>Locus</h1><span class="counts" data-role="counts"></span></div>' +
+        '<button class="icon-btn" data-act="close" title="关闭面板">' + icons.close + "</button>" +
       "</div>" +
       '<div class="toolbar">' +
-        '<input type="search" placeholder="搜索 URL / 方法 / 正文" data-role="search" />' +
-        '<select data-role="method"><option value="">方法</option><option>GET</option><option>POST</option><option>PUT</option><option>PATCH</option><option>DELETE</option></select>' +
-        '<select data-role="status"><option value="">状态</option><option value="2xx">2xx</option><option value="3xx">3xx</option><option value="4xx">4xx</option><option value="5xx">5xx</option><option value="fail">失败</option></select>' +
-        '<div class="tabs"><button data-view="list" class="on">列表</button><button data-view="stats">统计</button></div>' +
+        '<input type="search" placeholder="搜索 URL、方法或正文" data-role="search" />' +
+        '<select data-role="method" title="按方法筛选"><option value="">方法</option><option>GET</option><option>POST</option><option>PUT</option><option>PATCH</option><option>DELETE</option></select>' +
+        '<select data-role="status" title="按状态筛选"><option value="">状态</option><option value="2xx">2xx</option><option value="3xx">3xx</option><option value="4xx">4xx</option><option value="5xx">5xx</option><option value="fail">失败</option></select>' +
+      "</div>" +
+      '<div class="toolrow">' +
+        '<div class="tabs"><button type="button" data-view="list" class="on">列表</button><button type="button" data-view="stats">统计</button></div>' +
         '<div class="actions">' +
-          '<button class="btn" data-act="numbers" title="在页面上标出数字来自哪个字段">数字取值</button>' +
-          '<button class="btn" data-act="rules" title="配置复制请求地址时如何截断">地址截断</button>' +
-          '<button class="btn" data-act="curl" title="把选中请求复制为 cURL">复制 cURL</button>' +
-          '<button class="btn" data-act="export">导出 JSON</button>' +
-          '<button class="btn danger" data-act="clear">清空</button>' +
+          '<button type="button" class="icon-btn" data-act="annotate" title="区域标注">' + icons.region + "</button>" +
+          '<button type="button" class="icon-btn" data-act="inspect" title="检查模式">' + icons.inspect + "</button>" +
+          '<button type="button" class="icon-btn" data-act="numbers" title="数字取值">' + icons.numbers + "</button>" +
+          '<button type="button" class="icon-btn" data-act="rules" title="地址截断设置">' + icons.rules + "</button>" +
+          '<span class="sep"></span>' +
+          '<button type="button" class="icon-btn" data-act="curl" title="复制 cURL">' + icons.curl + "</button>" +
+          '<button type="button" class="icon-btn" data-act="export" title="导出 JSON">' + icons.export + "</button>" +
+          '<button type="button" class="icon-btn danger" data-act="clear" title="清空本页记录">' + icons.clear + "</button>" +
         "</div>" +
       "</div>" +
       '<div class="body">' +
@@ -1818,7 +1817,7 @@
         '<div class="stats" data-role="stats" hidden></div>' +
         '<div class="details" data-role="details"></div>' +
       "</div>" +
-      '<div class="resize" data-role="resize"></div>'
+      '<div class="resize" data-role="resize" title="拖动调整大小"></div>'
     );
   }
 
@@ -1975,8 +1974,10 @@
     shadow().querySelectorAll(".tabs button").forEach(function (b) {
       b.classList.toggle("on", b.dataset.view === state.view);
     });
-    const numBtn = shadow().querySelector('[data-act="numbers"]');
-    if (numBtn) numBtn.classList.toggle("on", !!state.numbersOn);
+    [["annotate", state.annotateOn], ["inspect", state.inspectOn], ["numbers", state.numbersOn]].forEach(function (pair) {
+      const btn = shadow().querySelector('[data-act="' + pair[0] + '"]');
+      if (btn) btn.classList.toggle("on", !!pair[1]);
+    });
 
     const search = shadow().querySelector("[data-role=search]");
     const method = shadow().querySelector("[data-role=method]");
@@ -1987,7 +1988,7 @@
 
     if (!showStats) {
       if (!recs.length) {
-        listEl.innerHTML = '<div class="empty">暂无请求。打开页面或与页面交互后，fetch / XHR 会显示在这里。</div>';
+        listEl.innerHTML = '<div class="empty"><strong>还没有请求</strong><p>与页面交互后，fetch 和 XHR 会列在这里。</p></div>';
       } else {
         listEl.innerHTML = recs.map(function (r) {
           const sc = statusClass(r.status, r.error);
@@ -2005,7 +2006,7 @@
     } else {
       const groups = groupStats(state.filters.q || state.filters.method || state.filters.status ? recs : state.records.slice().reverse());
       if (!groups.length) {
-        statsEl.innerHTML = '<div class="empty">暂无统计数据</div>';
+        statsEl.innerHTML = '<div class="empty"><strong>还没有统计</strong><p>有请求之后，这里会按接口汇总次数和耗时。</p></div>';
       } else {
         statsEl.innerHTML =
           '<div class="srow shead"><span>方法</span><span>接口</span><span>次数</span><span>平均 / 最大</span><span>错误</span></div>' +
@@ -2400,12 +2401,6 @@
       if (eventHitsMenu(e)) return;
       state.ctxOpenedAt = 0;
       hideCtx(true);
-    }, true);
-    document.addEventListener("keydown", function (e) {
-      if (e.key === "Escape") {
-        state.ctxOpenedAt = 0;
-        hideCtx(true);
-      }
     }, true);
     document.addEventListener("pointerup", function (e) {
       if (e.button !== 2 || e.__locusCtxHandled) return;

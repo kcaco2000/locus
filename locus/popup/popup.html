@@ -11,34 +11,36 @@
     <div class="logo">L</div>
     <div>
       <h1>Locus</h1>
-      <p class="sub">捕获接口并标注页面对应区域</p>
+      <p class="sub">把接口调用标回页面区域</p>
     </div>
   </header>
   <p id="page-hint" class="hint"></p>
   <div class="stats" id="stats">—</div>
-  <label class="switch">
-    <input type="checkbox" id="annotate" />
-    <span>区域标注</span>
-    <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>R</kbd>
-  </label>
-  <label class="switch">
-    <input type="checkbox" id="panel" />
-    <span>请求面板</span>
-    <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>P</kbd>
-  </label>
-  <label class="switch">
-    <input type="checkbox" id="inspect" />
-    <span>检查模式</span>
-    <em>点击页面元素查看关联请求</em>
-  </label>
-  <label class="switch">
-    <input type="checkbox" id="numbers" />
-    <span>数字取值</span>
-    <em>标出页面数字对应的字段路径</em>
-  </label>
+  <div class="toggles">
+    <label class="switch">
+      <input type="checkbox" id="annotate" />
+      <span>区域标注</span>
+      <em>在对应区块上画出请求编号</em>
+    </label>
+    <label class="switch">
+      <input type="checkbox" id="panel" />
+      <span>请求面板</span>
+      <em>列表、统计和请求详情</em>
+    </label>
+    <label class="switch">
+      <input type="checkbox" id="inspect" />
+      <span>检查模式</span>
+      <em>点击页面元素查看关联请求</em>
+    </label>
+    <label class="switch">
+      <input type="checkbox" id="numbers" />
+      <span>数字取值</span>
+      <em>标出数字来自哪个字段</em>
+    </label>
+  </div>
   <div class="actions">
-    <button type="button" id="clear">清空本页记录</button>
-    <button type="button" id="url-rules">地址截断设置</button>
+    <button type="button" id="url-rules" class="primary">地址截断设置</button>
+    <button type="button" id="clear" class="quiet">清空本页记录</button>
   </div>
   <script src="popup.js"></script>
 </body>

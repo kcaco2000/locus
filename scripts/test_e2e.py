@@ -363,23 +363,15 @@ def main() -> int:
             check("demo_recall", demo_score.get("recall", 0) >= 0.9, json.dumps(demo_score, ensure_ascii=False))
 
             def enable_ui(cmd, attr, value="1"):
-                page.keyboard.press("Alt+Shift+R" if cmd == "set-annotate" else "Alt+Shift+P")
-                try:
-                    page.wait_for_function(
-                        "([attr, value]) => document.querySelector('locus-root')?.getAttribute(attr) === value",
-                        arg=[attr, value],
-                        timeout=1500,
-                    )
-                except Exception:
-                    page.evaluate(
-                        "({cmd, payload}) => window.postMessage({type:'__LOCUS_CMD_V1__', cmd, payload}, '*')",
-                        {"cmd": cmd, "payload": True},
-                    )
-                    page.wait_for_function(
-                        "([attr, value]) => document.querySelector('locus-root')?.getAttribute(attr) === value",
-                        arg=[attr, value],
-                        timeout=5000,
-                    )
+                page.evaluate(
+                    "({cmd, payload}) => window.postMessage({type:'__LOCUS_CMD_V1__', cmd, payload}, '*')",
+                    {"cmd": cmd, "payload": True},
+                )
+                page.wait_for_function(
+                    "([attr, value]) => document.querySelector('locus-root')?.getAttribute(attr) === value",
+                    arg=[attr, value],
+                    timeout=5000,
+                )
 
             enable_ui("set-annotate", "data-locus-annotate")
             time.sleep(0.4)
@@ -488,7 +480,7 @@ def main() -> int:
             check("copied_field_path", copied_field == "data.activeUsers", copied_field)
             check("copied_field_toast", "已复制字段路径" in page.locator("locus-root .toast").inner_text(), "")
             page.evaluate("() => window.postMessage({type:'__LOCUS_CMD_V1__', cmd:'set-numbers', payload:false}, '*')")
-            page.keyboard.press("Escape")
+            page.mouse.click(24, 24)
             time.sleep(1.7)
             page.mouse.move(24, 24)
             time.sleep(0.25)
@@ -582,7 +574,7 @@ def main() -> int:
             page.locator("locus-root .ctx").wait_for(state="visible", timeout=4000)
             picked_menu = page.locator("locus-root .ctx").inner_text()
             check("context_menu_inspect_pick", "/api/users" in picked_menu and "复制请求地址" in picked_menu, picked_menu)
-            page.keyboard.press("Escape")
+            page.mouse.click(24, 24)
 
             page.goto(BASE + "/eval.html", wait_until="domcontentloaded")
             page.wait_for_function("() => window.__evalLoaded === true", timeout=20000)
@@ -634,13 +626,7 @@ def main() -> int:
             )
             pub.wait_for_function("() => window.__raLive > 0", timeout=15000)
             time.sleep(1.5)
-            pub.keyboard.press("Alt+Shift+R")
-            time.sleep(0.4)
-            try:
-                if pub.locator("locus-root").get_attribute("data-locus-annotate") != "1":
-                    pub.evaluate("() => window.postMessage({type:'__LOCUS_CMD_V1__', cmd:'set-annotate', payload:true}, '*')")
-            except Exception:
-                pub.evaluate("() => window.postMessage({type:'__LOCUS_CMD_V1__', cmd:'set-annotate', payload:true}, '*')")
+            pub.evaluate("() => window.postMessage({type:'__LOCUS_CMD_V1__', cmd:'set-annotate', payload:true}, '*')")
             time.sleep(0.8)
             pub_info = None
             try:

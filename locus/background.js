@@ -1,5 +1,5 @@
 /**
- * Locus service worker: per-tab record store, badge, command/popup relay.
+ * Locus service worker: per-tab record store, badge, and popup relay.
  */
 const MAX_RECORDS = 500;
 const tabRecords = new Map();
@@ -113,29 +113,6 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   }
   return false;
 });
-
-chrome.commands.onCommand.addListener((command, tab) => {
-  const tabId = tab && tab.id;
-  if (tabId == null) {
-    chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
-      if (tabs[0]) dispatchCommand(tabs[0].id, command);
-    });
-    return;
-  }
-  dispatchCommand(tabId, command);
-});
-
-function dispatchCommand(tabId, command) {
-  const ui = getUi(tabId);
-  if (command === "toggle-annotate") {
-    ui.annotateOn = !ui.annotateOn;
-    sendToTab(tabId, { type: "command", cmd: "set-annotate", payload: ui.annotateOn }, 0);
-    sendToTab(tabId, { type: "command", cmd: "set-annotate", payload: ui.annotateOn });
-  } else if (command === "toggle-panel") {
-    ui.panelOpen = !ui.panelOpen;
-    sendToTab(tabId, { type: "command", cmd: "set-panel", payload: ui.panelOpen }, 0);
-  }
-}
 
 chrome.tabs.onRemoved.addListener((tabId) => {
   tabRecords.delete(tabId);

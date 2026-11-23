@@ -42,19 +42,5 @@
     }
   ],
   "permissions": ["storage", "tabs"],
-  "host_permissions": ["<all_urls>"],
-  "commands": {
-    "toggle-annotate": {
-      "suggested_key": {
-        "default": "Alt+Shift+R"
-      },
-      "description": "切换 Locus 区域标注"
-    },
-    "toggle-panel": {
-      "suggested_key": {
-        "default": "Alt+Shift+P"
-      },
-      "description": "切换 Locus 请求面板"
-    }
-  }
+  "host_permissions": ["<all_urls>"]
 }
