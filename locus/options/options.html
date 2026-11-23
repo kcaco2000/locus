@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Locus · 地址截断</title>
+  <link rel="stylesheet" href="options.css" />
+</head>
+<body>
+  <main>
+    <header>
+      <div class="logo">L</div>
+      <div>
+        <h1>地址截断</h1>
+        <p>复制请求地址时，按顺序使用第一条命中的规则。没有规则命中时，仍复制完整 URL。</p>
+      </div>
+    </header>
+
+    <label class="keep">
+      <input type="checkbox" id="keep-query" checked />
+      <span>保留查询参数</span>
+      <em>默认开启。截断结果本身没有 <code>?</code> 时，补上原地址的查询串。</em>
+    </label>
+
+    <section>
+      <div class="sec-h">
+        <h2>规则</h2>
+        <button type="button" id="add-rule">添加规则</button>
+      </div>
+      <p class="help">靠上的规则优先。类型：<strong>前缀</strong>删掉完整 URL 或路径开头的一段；<strong>标记</strong>保留标记第一次出现之后的内容（例如 <code>/apis</code>）；<strong>正则</strong>使用第一个捕获组，或第一个命名捕获组。</p>
+      <div id="rules" class="rules"></div>
+      <p id="empty" class="empty">还没有规则。添加后，「复制请求地址」会按规则截断；「复制完整地址」仍可复制原文。</p>
+    </section>
+
+    <section>
+      <h2>试一试</h2>
+      <label class="field">
+        <span>粘贴一个 URL</span>
+        <input id="preview-input" type="text" spellcheck="false" placeholder="https://skcados-test.iktapp.com/adosadminfront/apis/dashboard/config/overview" />
+      </label>
+      <div class="preview">
+        <div class="label">复制结果</div>
+        <output id="preview-output">—</output>
+        <p id="preview-note"></p>
+      </div>
+    </section>
+    <p id="save-state" class="save"></p>
+  </main>
+  <script src="../src/url-rules.js"></script>
+  <script src="options.js"></script>
+</body>
+</html>

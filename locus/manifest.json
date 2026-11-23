@@ -21,6 +21,10 @@
   "background": {
     "service_worker": "background.js"
   },
+  "options_ui": {
+    "page": "options/options.html",
+    "open_in_tab": true
+  },
   "content_scripts": [
     {
       "matches": ["<all_urls>"],
@@ -31,7 +35,7 @@
     },
     {
       "matches": ["<all_urls>"],
-      "js": ["src/content.js"],
+      "js": ["src/url-rules.js", "src/content.js"],
       "run_at": "document_start",
       "world": "ISOLATED",
       "all_frames": true

@@ -50,6 +50,12 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     const type = message && message.type;
     const tabId = sender.tab && sender.tab.id;
 
+    if (type === "open-options") {
+      chrome.runtime.openOptionsPage();
+      sendResponse({ ok: true });
+      return false;
+    }
+
     if (type === "capture" && tabId != null) {
       pushRecord(tabId, message.record);
       sendResponse({ ok: true });

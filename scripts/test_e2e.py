@@ -113,6 +113,118 @@ def read_clipboard(page):
     )
 
 
+EXAMPLE_URL = "https://skcados-test.iktapp.com/adosadminfront/apis/dashboard/config/overview"
+
+
+def run_url_rule_unit_tests() -> None:
+    proc = subprocess.run(["node", str(ROOT / "scripts" / "test_url_rules.js")], text=True)
+    if proc.returncode != 0:
+        raise RuntimeError("url rule unit tests failed")
+
+
+def wait_preview(opt, text: str) -> None:
+    opt.wait_for_function(
+        "(expected) => document.querySelector('#preview-output')?.textContent === expected",
+        arg=text,
+        timeout=5000,
+    )
+
+
+def exercise_url_rules(context, check) -> None:
+    ext = context._ra_extension_id
+    opt = context.new_page()
+    opt.goto(f"chrome-extension://{ext}/options/options.html", wait_until="domcontentloaded")
+    opt.wait_for_selector("#add-rule")
+    opt.click("#add-rule")
+    opt.wait_for_selector(".rule-pattern")
+    opt.wait_for_function("() => document.querySelector('#save-state')?.textContent === '已保存'", timeout=5000)
+    wait_preview(opt, "/dashboard/config/overview")
+    note = opt.locator("#preview-note").inner_text()
+    check("rules_marker_preview", "/dashboard/config/overview" == opt.locator("#preview-output").inner_text(), note)
+    opt.screenshot(path=str(SHOT / "url-rules.png"), full_page=False)
+    print("wrote", SHOT / "url-rules.png")
+
+    opt.locator(".rule-type").select_option("prefix")
+    opt.locator(".rule-pattern").fill("https://skcados-test.iktapp.com/adosadminfront/apis")
+    wait_preview(opt, "/dashboard/config/overview")
+    check("rules_prefix_preview", opt.locator("#preview-output").inner_text() == "/dashboard/config/overview", "")
+
+    opt.locator(".rule-type").select_option("regex")
+    opt.locator(".rule-pattern").fill("https://[^/]+/adosadminfront/apis(/dashboard/config/overview)")
+    wait_preview(opt, "/dashboard/config/overview")
+    check("rules_regex_preview", opt.locator("#preview-output").inner_text() == "/dashboard/config/overview", "")
+
+    opt.locator(".rule-pattern").fill("(")
+    opt.wait_for_function(
+        "() => (document.querySelector('.rule-error')?.textContent || '').includes('正则无效')",
+        timeout=5000,
+    )
+    check("rules_regex_error", "正则无效" in opt.locator(".rule-error").inner_text(), opt.locator(".rule-error").inner_text())
+
+    opt.locator(".rule-type").select_option("marker")
+    opt.locator(".rule-pattern").fill("/does-not-exist")
+    wait_preview(opt, EXAMPLE_URL)
+    check("rules_nomatch_fallback", opt.locator("#preview-output").inner_text() == EXAMPLE_URL, opt.locator("#preview-output").inner_text())
+
+    opt.click("#add-rule")
+    opt.locator(".rule-pattern").nth(1).fill("(?<path>overview)")
+    opt.locator(".rule-type").nth(1).select_option("regex")
+    # First rule does not match, so the regex below it should win.
+    wait_preview(opt, "overview")
+    check("rules_second_rule_when_first_misses", opt.locator("#preview-output").inner_text() == "overview", "")
+    opt.locator(".rule-pattern").first.fill("/apis")
+    wait_preview(opt, "/dashboard/config/overview")
+    check("rules_first_enabled_wins", opt.locator("#preview-output").inner_text() == "/dashboard/config/overview", "")
+
+    opt.locator(".rule-del").nth(1).click()
+    opt.locator(".rule-pattern").fill("/api")
+    opt.locator(".rule-host").fill("127.0.0.1")
+    opt.locator("#preview-input").fill(BASE + "/api/users?dept=lab&limit=3")
+    wait_preview(opt, "/users?dept=lab&limit=3")
+    check("rules_keep_query", opt.locator("#preview-output").inner_text() == "/users?dept=lab&limit=3", "")
+    opt.locator("#keep-query").uncheck()
+    wait_preview(opt, "/users")
+    check("rules_drop_query", opt.locator("#preview-output").inner_text() == "/users", "")
+    opt.locator("#keep-query").check()
+    wait_preview(opt, "/users?dept=lab&limit=3")
+    opt.wait_for_function("() => document.querySelector('#save-state')?.textContent === '已保存'", timeout=5000)
+
+    demo = context.new_page()
+    allow_clipboard(context, demo)
+    demo.goto(BASE + "/", wait_until="domcontentloaded")
+    demo.wait_for_function("() => window.__demoLoaded === true", timeout=15000)
+    time.sleep(1.2)
+    demo.evaluate("() => window.postMessage({type:'__LOCUS_CMD_V1__', cmd:'set-annotate', payload:true}, '*')")
+    demo.wait_for_function(
+        "() => document.querySelector('locus-root')?.getAttribute('data-locus-annotate') === '1'",
+        timeout=5000,
+    )
+    time.sleep(0.3)
+    open_region_menu(demo, "#users-region")
+    menu_text = demo.locator("locus-root .ctx").inner_text()
+    check("rules_menu_has_full_url", "复制完整地址" in menu_text, menu_text)
+    click_menu_item(demo, "/api/users", "复制请求地址")
+    copied = read_clipboard(demo).strip()
+    check("rules_copy_truncated", copied == "/users?dept=lab&limit=3", copied)
+    open_region_menu(demo, "#users-region")
+    click_menu_item(demo, "/api/users", "复制完整地址")
+    full = read_clipboard(demo).strip()
+    check(
+        "rules_copy_full",
+        full.startswith("http://127.0.0.1:") and "/api/users?" in full and "dept=lab" in full and "limit=3" in full,
+        full,
+    )
+    demo.evaluate("() => window.postMessage({type:'__LOCUS_CMD_V1__', cmd:'set-panel', payload:true}, '*')")
+    demo.wait_for_function(
+        "() => document.querySelector('locus-root')?.getAttribute('data-locus-panel') === '1'",
+        timeout=5000,
+    )
+    row = demo.locator("locus-root .row").filter(has_text="/users?dept=lab&limit=3")
+    check("rules_panel_list_truncated", row.count() >= 1, f"rows={row.count()}")
+    opt.close()
+    demo.close()
+
+
 def open_region_menu(page, selector):
     loc = page.locator(selector).first
     box = loc.bounding_box()
@@ -185,6 +297,7 @@ def host_debug(page):
 
 
 def main() -> int:
+    run_url_rule_unit_tests()
     SHOT.mkdir(parents=True, exist_ok=True)
     results = {"ok": True, "checks": [], "failures": []}
 
@@ -552,6 +665,7 @@ def main() -> int:
             pub.screenshot(path=str(SHOT / "public-jsonplaceholder.png"), full_page=False)
             print("wrote", SHOT / "public-jsonplaceholder.png")
 
+            exercise_url_rules(context, check)
             context.close()
     finally:
         server.terminate()
