@@ -59,6 +59,9 @@
     urlRules: { keepQuery: true, rules: [] },
     selectedId: null,
     view: "list",
+    listRatio: 0.4,
+    panelWidth: 0,
+    panelHeight: 0,
     filters: { q: "", method: "", status: "", minDuration: 0 },
     host: null,
     uiBound: false,
@@ -1085,10 +1088,11 @@
 .inspect-pop .ir { padding: 7px 2px; border-top: 1px solid var(--line); cursor: pointer; border-radius: 6px; }
 .inspect-pop .ir:hover { background: rgba(232,93,4,.14); }
 .panel {
-  position: absolute; top: 64px; right: 16px; width: 460px; height: min(700px, calc(100vh - 88px));
+  position: absolute; top: 64px; right: 16px; width: 740px; height: min(700px, calc(100vh - 88px));
   min-width: 340px; min-height: 280px; max-width: calc(100vw - 16px); max-height: calc(100vh - 16px);
   pointer-events: auto; display: flex; flex-direction: column;
   border-radius: 16px; overflow: hidden;
+  --list-ratio: 0.4;
 }
 .panel[hidden], .tooltip[hidden], .hint[hidden], .inspect-box[hidden], .inspect-pop[hidden], .ctx[hidden], .num-hover[hidden] { display: none !important; }
 .hint {
@@ -1165,16 +1169,33 @@
   flex-wrap: wrap; justify-content: flex-end; min-width: 0;
 }
 .sep { width: 1px; height: 16px; background: var(--line); margin: 0 4px; flex: none; align-self: center; }
-.body { flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--surface); }
+.body { flex: 1; min-height: 0; display: flex; flex-direction: row; align-items: stretch; background: var(--surface); }
+.list-col { flex: 0 0 calc((100% - 6px) * var(--list-ratio)); min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 .list, .stats { flex: 1; min-height: 0; overflow: auto; }
 .list { padding: 4px 0; }
+.split {
+  flex: none; width: 6px; cursor: col-resize; position: relative; touch-action: none; user-select: none;
+}
+.split::before {
+  content: ""; position: absolute; top: 10px; bottom: 10px; left: 2px; width: 2px; border-radius: 2px;
+  background: rgba(255,255,255,.16);
+}
+.split:hover::before, .split.dragging::before { background: var(--accent); }
+.panel.stacked .body { flex-direction: column; }
+.panel.stacked .split { display: none; }
+.panel.stacked .list-col { flex: 1 1 auto; width: auto; }
+.panel.stacked .details { flex: 0 0 44%; width: auto; border-left: 0; border-top: 1px solid var(--line); }
+.panel.stats-mode .list-col,
+.panel.stats-mode .split,
+.panel.stats-mode .details { display: none !important; }
+.panel.stats-mode .stats { flex: 1 1 auto; width: 100%; }
 .row, .srow {
   display: grid; gap: 8px; align-items: center; cursor: pointer;
   transition: background .12s ease;
 }
-.row { grid-template-columns: 52px 1fr 42px 56px; padding: 8px 12px; border-left: 2px solid transparent; }
+.row { grid-template-columns: 52px minmax(0, 1fr) 42px 56px; padding: 8px 12px; border-left: 3px solid transparent; }
 .row:hover, .srow:hover { background: rgba(255,255,255,.045); }
-.row.on { background: rgba(232,93,4,.12); border-left-color: var(--c, var(--accent)); }
+.row.on { background: rgba(232,93,4,.16); border-left-color: var(--c, var(--accent)); }
 .row .url, .srow .ep {
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   font-family: "IBM Plex Mono", ui-monospace, monospace; font-size: 11.5px; color: #ddd6ca;
@@ -1186,13 +1207,21 @@
 .empty strong { display: block; color: var(--ink); font-size: 13px; margin-bottom: 4px; }
 .empty p { margin: 0; font-size: 12px; }
 .details {
-  flex: 0 0 44%; min-height: 128px; overflow: auto;
-  border-top: 1px solid var(--line); padding: 12px 14px 18px; background: var(--sunken);
+  flex: 1 1 auto; min-width: 0; min-height: 0; overflow: auto;
+  border-left: 1px solid var(--line); background: var(--sunken);
 }
-.details h3 { margin: 0 0 8px; font-size: 12px; color: var(--teal); font-weight: 650; }
-.details .full-url { font-family: "IBM Plex Mono", ui-monospace, monospace; font-size: 12px; word-break: break-all; color: #eee8de; margin-bottom: 4px; }
-.details .full-url.raw { color: var(--muted); font-size: 10px; margin-bottom: 8px; }
-.url-actions { display: flex; gap: 6px; margin: 0 0 8px; flex-wrap: wrap; }
+.details > .empty { margin: 48px 16px; }
+.urlbar {
+  position: sticky; top: 0; z-index: 1; display: flex; gap: 8px; align-items: flex-start;
+  padding: 10px 12px; background: var(--raised); border-bottom: 1px solid var(--line);
+}
+.urlbar-copy { flex: 1; min-width: 0; }
+.detail-body { padding: 4px 14px 18px; }
+.details .full-url { font-family: "IBM Plex Mono", ui-monospace, monospace; font-size: 12px; word-break: break-all; color: #eee8de; margin: 0; }
+.details .full-url.raw { color: var(--muted); font-size: 10px; margin-top: 4px; }
+.url-actions { display: flex; gap: 6px; margin: 0; flex: none; flex-wrap: wrap; }
+.res-meta { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 0 0 8px; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.subh { font-size: 11px; color: var(--muted); margin: 8px 0 4px; }
 .url-actions .btn { width: auto; height: 26px; padding: 0 8px; font-size: 11px; border: 1px solid var(--line); background: var(--raised); }
 .kv { width: 100%; border-collapse: collapse; font-size: 11px; margin-bottom: 8px; }
 .kv td { padding: 3px 0; vertical-align: top; }
@@ -1699,30 +1728,68 @@
     }
   }
 
+  function responseBytes(rec) {
+    const headers = rec.responseHeaders || {};
+    const keys = Object.keys(headers);
+    for (let i = 0; i < keys.length; i++) {
+      if (/^content-length$/i.test(keys[i])) {
+        const n = Number(headers[keys[i]]);
+        if (isFinite(n) && n >= 0) return n;
+      }
+    }
+    if (rec.responseBody == null) return 0;
+    return String(rec.responseBody).length;
+  }
+
+  function byteSize(n) {
+    n = Number(n);
+    if (!isFinite(n) || n < 0) n = 0;
+    if (n < 1024) return Math.round(n) + " B";
+    if (n < 1024 * 1024) return (Math.round((n / 1024) * 10) / 10) + " KB";
+    return (Math.round((n / (1024 * 1024)) * 10) / 10) + " MB";
+  }
+
   function renderDetails(rec) {
-    if (!rec) return '<div class="empty">选择一条请求查看详情</div>';
+    if (!rec) return '<div class="empty"><strong>点击左侧请求查看详情</strong></div>';
     const q = parseQuery(rec.url);
     const headers = Object.entries(rec.requestHeaders || {});
     const resHeaders = Object.entries(rec.responseHeaders || {});
     const full = rec.url || "";
     const shown = displayUrl(full);
     const shortened = shown !== full;
+    const sc = statusClass(rec.status, rec.error);
+    const statusText = rec.error && !rec.status ? "ERR" : String(rec.status || "—");
     return (
-      "<h3>" + esc(rec.method) + " · " + esc(String(rec.status || (rec.error ? "失败" : ""))) + " · " + esc(String(rec.duration || 0)) + " ms</h3>" +
-      '<div class="full-url">' + esc(shown) + "</div>" +
-      (shortened ? '<div class="full-url raw">' + esc(full) + "</div>" : "") +
-      '<div class="url-actions">' +
-        '<button type="button" class="btn" data-act="copy-url" data-id="' + esc(rec.id) + '">复制地址</button>' +
-        (shortened ? '<button type="button" class="btn" data-act="copy-full" data-id="' + esc(rec.id) + '">复制完整地址</button>' : "") +
+      '<div class="urlbar">' +
+        '<div class="urlbar-copy">' +
+          '<div class="full-url">' + esc(shown) + "</div>" +
+          (shortened ? '<div class="full-url raw">' + esc(full) + "</div>" : "") +
+        "</div>" +
+        '<div class="url-actions">' +
+          '<button type="button" class="btn" data-act="copy-url" data-id="' + esc(rec.id) + '">复制地址</button>' +
+          (shortened ? '<button type="button" class="btn" data-act="copy-full" data-id="' + esc(rec.id) + '">复制完整地址</button>' : "") +
+        "</div>" +
       "</div>" +
-      '<div class="reason">' + esc(reasonText(rec.id)) + " · 来源 " + esc(rec.initiator || "") + "</div>" +
-      (rec.error ? '<div class="reason" style="color:#ff7a45">错误：' + esc(rec.error) + "</div>" : "") +
-      fieldDetailSection(rec.id) +
-      '<div class="sec"><div class="sec-h">查询参数</div>' + kvTable(q) + "</div>" +
-      '<div class="sec"><div class="sec-h">请求头</div>' + kvTable(headers) + "</div>" +
-      '<div class="sec"><div class="sec-h">请求体</div>' + prettyBody(rec.requestBody, rec.requestBodyTruncated) + "</div>" +
-      '<div class="sec"><div class="sec-h">响应头</div>' + kvTable(resHeaders) + "</div>" +
-      '<div class="sec"><div class="sec-h">响应体</div>' + prettyBody(rec.responseBody, rec.responseBodyTruncated) + "</div>"
+      '<div class="detail-body">' +
+        '<div class="sec"><div class="sec-h">请求参数</div>' +
+          '<div class="subh">查询参数</div>' + kvTable(q) +
+          '<div class="subh">请求头</div>' + kvTable(headers) +
+          '<div class="subh">请求体</div>' + prettyBody(rec.requestBody, rec.requestBodyTruncated) +
+        "</div>" +
+        '<div class="sec"><div class="sec-h">响应结果</div>' +
+          '<div class="res-meta">' +
+            '<span class="chip ' + esc((rec.method || "").toLowerCase()) + '">' + esc(rec.method) + "</span>" +
+            '<span class="chip ' + sc + '">' + esc(statusText) + "</span>" +
+            "<span>" + esc(String(rec.duration || 0)) + " ms</span>" +
+            "<span>" + esc(byteSize(responseBytes(rec))) + "</span>" +
+          "</div>" +
+          '<div class="reason">' + esc(reasonText(rec.id)) + " · 来源 " + esc(rec.initiator || "") + "</div>" +
+          (rec.error ? '<div class="reason" style="color:#ff7a45">错误：' + esc(rec.error) + "</div>" : "") +
+          fieldDetailSection(rec.id) +
+          '<div class="subh">响应头</div>' + kvTable(resHeaders) +
+          '<div class="subh">响应体</div>' + prettyBody(rec.responseBody, rec.responseBodyTruncated) +
+        "</div>" +
+      "</div>"
     );
   }
 
@@ -1882,9 +1949,10 @@
         "</div>" +
       "</div>" +
       '<div class="body">' +
-        '<div class="list" data-role="list"></div>' +
-        '<div class="stats" data-role="stats" hidden></div>' +
+        '<div class="list-col"><div class="list" data-role="list"></div></div>' +
+        '<div class="split" data-role="split" role="separator" aria-orientation="vertical" aria-label="调整列表宽度" title="拖动调整左右宽度"></div>' +
         '<div class="details" data-role="details"></div>' +
+        '<div class="stats" data-role="stats" hidden></div>' +
       "</div>" +
       '<div class="resize" data-role="resize" title="拖动调整大小"></div>'
     );
@@ -1944,6 +2012,70 @@
     });
   }
 
+  function clampListRatio(ratio, bodyWidth) {
+    const inner = Math.max(1, (bodyWidth || 0) - 6);
+    const minList = 180;
+    const minDetails = 220;
+    if (!isFinite(ratio)) ratio = 0.4;
+    if (inner <= minList + minDetails) return Math.round(Math.max(0.22, Math.min(0.7, ratio)) * 1000) / 1000;
+    const minR = minList / inner;
+    const maxR = (inner - minDetails) / inner;
+    return Math.round(Math.max(minR, Math.min(maxR, ratio)) * 1000) / 1000;
+  }
+
+  function fittedSize(value, min, max) {
+    const n = Number(value);
+    if (!isFinite(n) || n <= 0) return 0;
+    return Math.round(Math.max(min, Math.min(max, n)));
+  }
+
+  function persistLayout() {
+    try {
+      const patch = { panelListRatio: state.listRatio };
+      if (state.panelWidth) patch.panelWidth = state.panelWidth;
+      if (state.panelHeight) patch.panelHeight = state.panelHeight;
+      chrome.storage.local.set(patch, function () { void chrome.runtime.lastError; });
+    } catch (_) {}
+  }
+
+  function publishLayout(panel) {
+    const host = state.host;
+    if (!host) return;
+    host.setAttribute("data-locus-ratio", (Math.round(state.listRatio * 1000) / 1000).toFixed(3));
+    if (!panel) return;
+    host.setAttribute("data-locus-stacked", panel.classList.contains("stacked") ? "1" : "0");
+    const w = Math.round(panel.getBoundingClientRect().width);
+    if (w) host.setAttribute("data-locus-panel-w", String(w));
+  }
+
+  function syncSplitMode() {
+    const panel = state.host && state.host.shadowRoot && state.host.shadowRoot.querySelector(".panel");
+    if (!panel) return;
+    const w = panel.getBoundingClientRect().width;
+    if (w < 40) return;
+    const stacked = w < 560;
+    panel.classList.toggle("stacked", stacked);
+    const body = panel.querySelector(".body");
+    const displayRatio = stacked
+      ? state.listRatio
+      : clampListRatio(state.listRatio, body ? body.getBoundingClientRect().width : w);
+    panel.style.setProperty("--list-ratio", String(displayRatio));
+    publishLayout(panel);
+  }
+
+  function applyPanelChrome() {
+    const panel = state.host && state.host.shadowRoot && state.host.shadowRoot.querySelector(".panel");
+    if (!panel) return;
+    const maxW = Math.max(340, window.innerWidth - 16);
+    const maxH = Math.max(280, window.innerHeight - 16);
+    const width = fittedSize(state.panelWidth, 340, maxW);
+    const height = fittedSize(state.panelHeight, 280, maxH);
+    if (width) panel.style.width = width + "px";
+    if (height) panel.style.height = height + "px";
+    panel.style.setProperty("--list-ratio", String(state.listRatio));
+    syncSplitMode();
+  }
+
   function bindPanelOnce() {
     if (state.uiBound) return;
     if (!isTop) return;
@@ -1986,10 +2118,53 @@
     });
     handle.addEventListener("pointermove", function (e) {
       if (!resizing) return;
-      panel.style.width = Math.max(320, rw + (e.clientX - rx)) + "px";
-      panel.style.height = Math.max(240, rh + (e.clientY - ry)) + "px";
+      const maxW = Math.max(340, window.innerWidth - 16);
+      const maxH = Math.max(280, window.innerHeight - 16);
+      panel.style.width = Math.max(340, Math.min(maxW, rw + (e.clientX - rx))) + "px";
+      panel.style.height = Math.max(280, Math.min(maxH, rh + (e.clientY - ry))) + "px";
     });
-    handle.addEventListener("pointerup", function () { resizing = false; });
+    handle.addEventListener("pointerup", function () {
+      if (!resizing) return;
+      resizing = false;
+      state.panelWidth = Math.round(panel.getBoundingClientRect().width);
+      state.panelHeight = Math.round(panel.getBoundingClientRect().height);
+      persistLayout();
+    });
+
+    const split = panel.querySelector("[data-role=split]");
+    let splitting = false;
+    split.addEventListener("pointerdown", function (e) {
+      if (panel.classList.contains("stacked")) return;
+      splitting = true;
+      split.classList.add("dragging");
+      split.setPointerCapture(e.pointerId);
+      e.preventDefault();
+      e.stopPropagation();
+    });
+    split.addEventListener("pointermove", function (e) {
+      if (!splitting) return;
+      const body = panel.querySelector(".body");
+      const rect = body.getBoundingClientRect();
+      const ratio = clampListRatio((e.clientX - rect.left) / Math.max(1, rect.width - 6), rect.width);
+      state.listRatio = ratio;
+      panel.style.setProperty("--list-ratio", String(ratio));
+      publishLayout(panel);
+    });
+    function endSplit() {
+      if (!splitting) return;
+      splitting = false;
+      split.classList.remove("dragging");
+      persistLayout();
+      publishLayout(panel);
+    }
+    split.addEventListener("pointerup", endSplit);
+    split.addEventListener("pointercancel", endSplit);
+
+    if (typeof ResizeObserver === "function") {
+      const ro = new ResizeObserver(function () { syncSplitMode(); });
+      ro.observe(panel);
+    }
+    applyPanelChrome();
 
     panel.addEventListener("input", function (e) {
       const t = e.target;
@@ -2100,6 +2275,7 @@
     const statsEl = shadow().querySelector("[data-role=stats]");
     const detailsEl = shadow().querySelector("[data-role=details]");
     const showStats = state.view === "stats";
+    panel.classList.toggle("stats-mode", showStats);
     listEl.hidden = showStats;
     statsEl.hidden = !showStats;
     detailsEl.hidden = showStats;
@@ -2141,9 +2317,9 @@
             '<span class="dur">' + esc(String(r.duration || 0)) + "ms</span></div>";
         }).join("");
       }
-      let selected = recs.find(function (r) { return r.id === state.selectedId; }) || null;
-      if (!selected) selected = recs[0] || null;
-      state.selectedId = selected ? selected.id : null;
+      const selected = state.selectedId
+        ? recs.find(function (r) { return r.id === state.selectedId; }) || null
+        : null;
       detailsEl.innerHTML = renderDetails(selected);
     } else {
       const filtering = !!(state.filters.q || state.filters.method || state.filters.status || minDurationMs() > 0);
@@ -2166,6 +2342,7 @@
           }).join("");
       }
     }
+    syncSplitMode();
   }
 
   function renderPanelSoft() {
@@ -2766,6 +2943,7 @@
       host.setAttribute("data-locus-inspect", state.inspectOn ? "1" : "0");
       host.setAttribute("data-locus-numbers", state.numbersOn ? "1" : "0");
       host.setAttribute("data-locus-min-ms", String(minDurationMs()));
+      publishLayout(host.shadowRoot && host.shadowRoot.querySelector(".panel"));
       host.setAttribute("data-locus-mapped", String(summary.filter(function (s) { return s.regionCount > 0; }).length));
       host.setAttribute("data-locus-debug", JSON.stringify(summary));
     } catch (_) {}
@@ -2786,6 +2964,21 @@
         state.filters.minDuration = isFinite(n) && n > 0 ? n : 0;
         if (isTop && state.panelOpen) renderPanel(false);
         updateDebug();
+      });
+    } catch (_) {}
+  }
+
+  function loadLayout() {
+    try {
+      chrome.storage.local.get(["panelListRatio", "panelWidth", "panelHeight"], function (data) {
+        void chrome.runtime.lastError;
+        const ratio = Number(data && data.panelListRatio);
+        if (isFinite(ratio) && ratio >= 0.15 && ratio <= 0.85) state.listRatio = Math.round(ratio * 1000) / 1000;
+        const width = Number(data && data.panelWidth);
+        const height = Number(data && data.panelHeight);
+        if (isFinite(width) && width >= 340) state.panelWidth = Math.round(width);
+        if (isFinite(height) && height >= 280) state.panelHeight = Math.round(height);
+        applyPanelChrome();
       });
     } catch (_) {}
   }
@@ -2812,6 +3005,7 @@
     bindContextMenu();
     loadUrlRules();
     loadMinDuration();
+    loadLayout();
     updateDebug();
   }
 

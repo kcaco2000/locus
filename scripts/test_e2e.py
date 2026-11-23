@@ -492,6 +492,15 @@ def main() -> int:
             check("panel_open", panel_visible, "")
             panel_title = page.locator("locus-root .panel h1").inner_text().strip()
             check("panel_brand_locus", panel_title == "Locus", panel_title)
+            page.wait_for_function(
+                """() => {
+                  const host = document.querySelector('locus-root');
+                  const w = Number(host?.getAttribute('data-locus-panel-w') || 0);
+                  return w >= 700 && w <= 780 && host?.getAttribute('data-locus-stacked') === '0';
+                }""",
+                timeout=4000,
+            )
+            check("panel_default_width", True, page.locator("locus-root").get_attribute("data-locus-panel-w") or "")
 
             page.screenshot(path=str(SHOT / "annotations-and-panel.png"), full_page=False)
             print("wrote", SHOT / "annotations-and-panel.png")
@@ -550,6 +559,25 @@ def main() -> int:
                 }"""
             )
             check("panel_header_narrow", narrow_ok, "")
+            page.wait_for_function(
+                """() => document.querySelector('locus-root')?.getAttribute('data-locus-stacked') === '1'""",
+                timeout=3000,
+            )
+            narrow_list = page.locator("locus-root [data-role=list]").bounding_box()
+            narrow_details = page.locator("locus-root [data-role=details]").bounding_box()
+            stacked = bool(
+                narrow_list
+                and narrow_details
+                and narrow_details["y"] >= narrow_list["y"] + narrow_list["height"] - 8
+                and narrow_details["x"] <= narrow_list["x"] + 24
+            )
+            check("details_stacked", stacked, f"list={narrow_list} details={narrow_details}")
+            page.evaluate(
+                """() => {
+                  const tip = document.querySelector('locus-root')?.shadowRoot?.querySelector('.tooltip');
+                  if (tip) tip.hidden = true;
+                }"""
+            )
             page.screenshot(path=str(SHOT / "panel-narrow.png"), full_page=False)
             print("wrote", SHOT / "panel-narrow.png")
             page.evaluate(
@@ -558,11 +586,52 @@ def main() -> int:
                   panel.style.width = '';
                 }"""
             )
+            page.wait_for_function(
+                """() => document.querySelector('locus-root')?.getAttribute('data-locus-stacked') === '0'""",
+                timeout=3000,
+            )
 
             users_row = page.locator("locus-root").locator(".row").filter(has_text="/api/users")
             if users_row.count():
                 users_row.first.click()
                 time.sleep(0.5)
+            list_box = page.locator("locus-root [data-role=list]").bounding_box()
+            detail_box = page.locator("locus-root [data-role=details]").bounding_box()
+            detail_text_now = page.locator("locus-root .details").inner_text()
+            details_right = bool(
+                list_box
+                and detail_box
+                and detail_box["x"] >= list_box["x"] + list_box["width"] - 16
+                and "/api/users" in detail_text_now
+            )
+            check("details_on_right", details_right, f"list={list_box} details={detail_box} text={detail_text_now[:180]}")
+            page.mouse.move(detail_box["x"] + 48, detail_box["y"] + 72)
+            page.evaluate(
+                """() => {
+                  const tip = document.querySelector('locus-root')?.shadowRoot?.querySelector('.tooltip');
+                  if (tip) tip.hidden = true;
+                }"""
+            )
+            page.wait_for_timeout(150)
+            page.screenshot(path=str(SHOT / "split-layout.png"), full_page=False)
+            print("wrote", SHOT / "split-layout.png")
+            page.locator("locus-root [data-role=method]").select_option("GET")
+            page.wait_for_function(
+                """() => (document.querySelector('locus-root')?.shadowRoot?.querySelector('.details')?.innerText || '').includes('点击左侧请求查看详情')""",
+                timeout=3000,
+            )
+            check("details_placeholder_when_filtered", True, "")
+            page.locator("locus-root [data-role=method]").select_option("")
+            page.wait_for_function(
+                """() => {
+                  const root = document.querySelector('locus-root')?.shadowRoot;
+                  const on = root?.querySelector('.row.on .url');
+                  const text = root?.querySelector('.details')?.innerText || '';
+                  return !!(on && on.textContent.includes('/api/users') && text.includes('/api/users'));
+                }""",
+                timeout=3000,
+            )
+            check("selection_restored_after_filter", True, "")
             page.screenshot(path=str(SHOT / "request-details.png"), full_page=False)
             print("wrote", SHOT / "request-details.png")
 
@@ -577,6 +646,12 @@ def main() -> int:
             if stats_tab.count():
                 stats_tab.click()
                 time.sleep(0.3)
+                page.evaluate(
+                    """() => {
+                      const tip = document.querySelector('locus-root')?.shadowRoot?.querySelector('.tooltip');
+                      if (tip) tip.hidden = true;
+                    }"""
+                )
                 page.screenshot(path=str(SHOT / "stats-view.png"), full_page=False)
                 print("wrote", SHOT / "stats-view.png")
 
@@ -613,6 +688,29 @@ def main() -> int:
             page.screenshot(path=str(SHOT / "duration-filter.png"), full_page=False)
             print("wrote", SHOT / "duration-filter.png")
 
+            def drag_split_to(ratio):
+                split = page.locator("locus-root [data-role=split]")
+                split.wait_for(state="visible", timeout=3000)
+                body = page.locator("locus-root .body").bounding_box()
+                handle = split.bounding_box()
+                dest_x = body["x"] + ratio * (body["width"] - 6)
+                start_x = handle["x"] + handle["width"] / 2
+                start_y = handle["y"] + min(120, handle["height"] / 2)
+                page.mouse.move(start_x, start_y)
+                page.mouse.down()
+                page.mouse.move(dest_x, start_y, steps=12)
+                page.mouse.up()
+
+            drag_split_to(0.55)
+            page.wait_for_function(
+                """() => {
+                  const r = Number(document.querySelector('locus-root')?.getAttribute('data-locus-ratio'));
+                  return r > 0.48 && r < 0.62;
+                }""",
+                timeout=3000,
+            )
+            saved_ratio = page.locator("locus-root").get_attribute("data-locus-ratio")
+
             page.reload(wait_until="domcontentloaded")
             page.wait_for_function("() => window.__demoLoaded === true", timeout=15000)
             page.wait_for_function(
@@ -625,6 +723,20 @@ def main() -> int:
                 timeout=5000,
             )
             check("duration_persisted", True, "500")
+            page.wait_for_function(
+                """(expected) => document.querySelector('locus-root')?.getAttribute('data-locus-ratio') === expected""",
+                arg=saved_ratio,
+                timeout=5000,
+            )
+            check("split_ratio_persisted", page.locator("locus-root").get_attribute("data-locus-ratio") == saved_ratio, saved_ratio or "")
+            drag_split_to(0.4)
+            page.wait_for_function(
+                """() => {
+                  const r = Number(document.querySelector('locus-root')?.getAttribute('data-locus-ratio'));
+                  return r > 0.34 && r < 0.46;
+                }""",
+                timeout=3000,
+            )
             page.locator("locus-root").locator('button[data-dur="0"]').click()
             page.wait_for_function(
                 """() => document.querySelector('locus-root')?.getAttribute('data-locus-min-ms') === '0'""",
