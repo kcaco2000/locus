@@ -1090,9 +1090,16 @@
   pointer-events: auto; display: flex; flex-direction: column;
   border-radius: 16px; overflow: hidden;
 }
-.panel[hidden], .tooltip[hidden], .inspect-box[hidden], .inspect-pop[hidden], .ctx[hidden], .num-hover[hidden] { display: none !important; }
+.panel[hidden], .tooltip[hidden], .hint[hidden], .inspect-box[hidden], .inspect-pop[hidden], .ctx[hidden], .num-hover[hidden] { display: none !important; }
+.hint {
+  position: absolute; z-index: 9; pointer-events: none; white-space: nowrap;
+  padding: 4px 8px; border-radius: 8px; font-size: 12px; line-height: 1.3;
+  background: var(--raised); color: var(--ink);
+  border: 1px solid rgba(232,93,4,.55);
+  box-shadow: 0 10px 24px rgba(0,0,0,.45);
+}
 .panel-head {
-  display: flex; align-items: center; gap: 8px; padding: 10px 10px 10px 8px;
+  display: flex; align-items: center; gap: 8px; padding: 10px 12px;
   background: var(--raised); cursor: grab; user-select: none; border-bottom: 1px solid var(--line);
 }
 .panel-head:active { cursor: grabbing; }
@@ -1111,15 +1118,17 @@
 .panel-head .counts { font-size: 11px; color: var(--muted); }
 .icon-btn, .btn {
   appearance: none; border: 1px solid transparent; background: transparent; color: #d9d3c7;
-  width: 28px; height: 28px; border-radius: 8px; cursor: pointer;
+  width: 28px; height: 28px; border-radius: 8px; cursor: pointer; flex: none;
   display: inline-flex; align-items: center; justify-content: center; padding: 0;
   transition: background .12s ease, color .12s ease, border-color .12s ease;
 }
 .icon-btn:hover, .btn:hover { background: rgba(255,255,255,.08); color: #fff; }
+.icon-btn:focus-visible, .btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .icon-btn.on { background: rgba(232,93,4,.22); color: #ffc09a; border-color: rgba(232,93,4,.45); }
 .icon-btn.danger:hover { background: rgba(157,45,50,.35); color: #ffb4ae; }
-.toolbar, .toolrow {
-  display: flex; gap: 6px; align-items: center; padding: 8px 10px;
+.toolbar, .durbar, .toolrow {
+  display: flex; gap: 8px; align-items: center; flex-wrap: wrap;
+  padding: 10px 12px; min-width: 0;
   background: var(--surface); border-bottom: 1px solid var(--line);
 }
 .toolbar input[type="search"], .toolbar select {
@@ -1128,20 +1137,15 @@
 }
 .toolbar input[type="search"] { flex: 1 1 140px; min-width: 0; padding: 0 10px; outline: none; }
 .toolbar input[type="search"]:focus, .toolbar select:focus { border-color: var(--accent); }
-.toolbar select { padding: 0 6px; }
-.toolrow { padding-top: 0; }
-.durbar {
-  display: flex; gap: 6px; align-items: center; flex-wrap: wrap;
-  padding: 0 10px 8px; background: var(--surface); border-bottom: 1px solid var(--line);
-}
+.toolbar select { flex: none; padding: 0 6px; max-width: 100%; }
 .durbar input[type="number"] {
-  width: 124px; height: 28px; border-radius: 8px; border: 1px solid var(--line);
+  width: 112px; max-width: 100%; flex: none; height: 28px; border-radius: 8px; border: 1px solid var(--line);
   background: var(--sunken); color: var(--ink); font: inherit; font-size: 12px; padding: 0 8px;
 }
 .durbar input[type="number"]:focus { outline: none; border-color: var(--accent); }
 .durbar input[type="number"]::-webkit-outer-spin-button,
 .durbar input[type="number"]::-webkit-inner-spin-button { appearance: none; margin: 0; }
-.presets { display: flex; gap: 4px; flex-wrap: wrap; }
+.presets { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; min-width: 0; }
 .presets button {
   appearance: none; height: 26px; padding: 0 8px; border-radius: 999px;
   border: 1px solid var(--line); background: transparent; color: var(--muted);
@@ -1156,8 +1160,11 @@
   height: 26px; padding: 0 12px; border-radius: 7px; cursor: pointer; font: inherit; font-size: 12px;
 }
 .tabs button.on { background: var(--raised); color: var(--ink); box-shadow: 0 1px 2px rgba(0,0,0,.3); }
-.actions { display: flex; gap: 2px; margin-left: auto; align-items: center; }
-.sep { width: 1px; height: 16px; background: var(--line); margin: 0 4px; }
+.actions {
+  display: flex; gap: 4px; margin-left: auto; align-items: center;
+  flex-wrap: wrap; justify-content: flex-end; min-width: 0;
+}
+.sep { width: 1px; height: 16px; background: var(--line); margin: 0 4px; flex: none; align-self: center; }
 .body { flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--surface); }
 .list, .stats { flex: 1; min-height: 0; overflow: auto; }
 .list { padding: 4px 0; }
@@ -1267,6 +1274,7 @@
         '<div class="inspect-box" hidden></div>' +
         '<div class="inspect-pop" hidden></div>' +
         '<div class="panel" hidden></div>' +
+        '<div class="hint" role="tooltip" hidden></div>' +
         '<div class="ctx" hidden role="menu"></div>' +
         '<div class="toast" hidden></div>';
     }
@@ -1835,12 +1843,15 @@
       export: icon('<path d="M12 4v10M8 10l4 4 4-4M5 20h14"/>'),
       clear: icon('<path d="M5 8h14M9 8V6h6v2M8.5 8l.8 11h5.4l.8-11"/>')
     };
+    function tipBtn(act, tip, svg, extra) {
+      return '<button type="button" class="icon-btn' + (extra ? " " + extra : "") + '" data-act="' + act + '" data-tip="' + esc(tip) + '" aria-label="' + esc(tip) + '">' + svg + "</button>";
+    }
     return (
       '<div class="panel-head">' +
         '<span class="grip" title="拖动面板"></span>' +
         '<div class="logo">L</div>' +
         '<div class="head-copy"><h1>Locus</h1><span class="counts" data-role="counts"></span></div>' +
-        '<button class="icon-btn" data-act="close" title="关闭面板">' + icons.close + "</button>" +
+        tipBtn("close", "关闭面板", icons.close) +
       "</div>" +
       '<div class="toolbar">' +
         '<input type="search" placeholder="搜索 URL、方法或正文" data-role="search" />' +
@@ -1860,14 +1871,14 @@
       '<div class="toolrow">' +
         '<div class="tabs"><button type="button" data-view="list" class="on">列表</button><button type="button" data-view="stats">统计</button></div>' +
         '<div class="actions">' +
-          '<button type="button" class="icon-btn" data-act="annotate" title="区域标注">' + icons.region + "</button>" +
-          '<button type="button" class="icon-btn" data-act="inspect" title="检查模式">' + icons.inspect + "</button>" +
-          '<button type="button" class="icon-btn" data-act="numbers" title="数字取值">' + icons.numbers + "</button>" +
-          '<button type="button" class="icon-btn" data-act="rules" title="地址截断设置">' + icons.rules + "</button>" +
+          tipBtn("annotate", "区域标注", icons.region) +
+          tipBtn("inspect", "检查模式", icons.inspect) +
+          tipBtn("numbers", "数字取值", icons.numbers) +
+          tipBtn("rules", "地址截断设置", icons.rules) +
           '<span class="sep"></span>' +
-          '<button type="button" class="icon-btn" data-act="curl" title="复制 cURL">' + icons.curl + "</button>" +
-          '<button type="button" class="icon-btn" data-act="export" title="导出 JSON">' + icons.export + "</button>" +
-          '<button type="button" class="icon-btn danger" data-act="clear" title="清空本页记录">' + icons.clear + "</button>" +
+          tipBtn("curl", "复制为 cURL", icons.curl) +
+          tipBtn("export", "导出 JSON", icons.export) +
+          tipBtn("clear", "清空本页记录", icons.clear, "danger") +
         "</div>" +
       "</div>" +
       '<div class="body">' +
@@ -1879,11 +1890,66 @@
     );
   }
 
+  function hideHint() {
+    const hint = shadow().querySelector(".hint");
+    if (hint) hint.hidden = true;
+  }
+
+  function placeHint(anchor) {
+    const hint = shadow().querySelector(".hint");
+    const text = anchor && anchor.getAttribute("data-tip");
+    if (!hint || !text) return;
+    hint.textContent = text;
+    hint.hidden = false;
+    hint.style.left = "-9999px";
+    hint.style.top = "0px";
+    const rect = anchor.getBoundingClientRect();
+    const box = hint.getBoundingClientRect();
+    const pad = 8;
+    const gap = 8;
+    let top = rect.bottom + gap;
+    if (top + box.height > window.innerHeight - pad) top = rect.top - box.height - gap;
+    let left = rect.left + (rect.width - box.width) / 2;
+    left = Math.max(pad, Math.min(left, window.innerWidth - box.width - pad));
+    top = Math.max(pad, Math.min(top, window.innerHeight - box.height - pad));
+    hint.style.left = left + "px";
+    hint.style.top = top + "px";
+  }
+
+  function bindActionHints(panel) {
+    function buttonFrom(target) {
+      const btn = target && target.closest && target.closest("button[data-tip]");
+      return btn && panel.contains(btn) ? btn : null;
+    }
+    panel.addEventListener("pointerover", function (e) {
+      const btn = buttonFrom(e.target);
+      if (btn) placeHint(btn);
+    });
+    panel.addEventListener("pointerout", function (e) {
+      const btn = buttonFrom(e.target);
+      if (!btn) return;
+      if (e.relatedTarget && btn.contains(e.relatedTarget)) return;
+      if (panel.getRootNode().activeElement === btn) return;
+      hideHint();
+    });
+    panel.addEventListener("focusin", function (e) {
+      const btn = buttonFrom(e.target);
+      if (btn) placeHint(btn);
+    });
+    panel.addEventListener("focusout", function (e) {
+      const btn = buttonFrom(e.target);
+      if (!btn) return;
+      if (e.relatedTarget && btn.contains(e.relatedTarget)) return;
+      hideHint();
+    });
+  }
+
   function bindPanelOnce() {
     if (state.uiBound) return;
     if (!isTop) return;
     const panel = shadow().querySelector(".panel");
     panel.innerHTML = panelSkeleton();
+    bindActionHints(panel);
     state.uiBound = true;
 
     const head = panel.querySelector(".panel-head");
@@ -2540,6 +2606,7 @@
       renderPanel(true);
     } else if (state.host) {
       shadow().querySelector(".panel").hidden = true;
+      hideHint();
     }
     syncUi();
     updateDebug();

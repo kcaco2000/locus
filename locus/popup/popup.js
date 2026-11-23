@@ -1,4 +1,9 @@
 (function () {
+  const version = document.getElementById("version");
+  try {
+    version.textContent = "版本 " + chrome.runtime.getManifest().version;
+  } catch (_) {}
+
   const annotate = document.getElementById("annotate");
   const panel = document.getElementById("panel");
   const inspect = document.getElementById("inspect");
