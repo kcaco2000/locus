@@ -55,3 +55,4 @@ button.primary:hover { background: #d45303; }
 button.quiet { border: 1px solid rgba(255,255,255,.12); background: transparent; color: #d9d3c7; }
 button.quiet:hover { border-color: #8d2d32; color: #ffb4ae; background: rgba(141,45,50,.18); }
 button:disabled { opacity: .45; cursor: not-allowed; }
+.foot { margin: 14px 0 0; text-align: right; color: #a39e93; font-size: 11px; }

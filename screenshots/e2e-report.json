@@ -14,42 +14,42 @@
     {
       "name": "captured_at_least_3",
       "ok": true,
-      "detail": "count=3 debug=[{'i': 1, 'id': '0c0328c3-4aa9-4ef7-8d2c-14045dfd31c3', 'method': 'POST', 'path': '/api/users', 'status': 200, 'regionCount': 1, 'reasons': ['data'], 'regions': [{'selector': '#users', 'confidence': 0.95, 'reason': 'data'}], 'fields': []}, {'i': 2, 'id': '62b6f3fb-afe3-4c6e-beca-511ae3e793f5', 'method': 'GET', 'path': '/api/posts/88021', 'status': 200, 'regionCount': 1, 'reasons': ['data'], 'regions': [{'selector': '#post', 'confidence': 0.97, 'reason': 'data'}], 'fields': []}, {'i': 3, 'id': '1d8a199a-2863-4d88-bef0-77ca464c89ab', 'method': 'GET', 'path': '/api/stats', 'status': 200, 'regionCount': 1, 'reasons': ['data'], 'regions': [{'selector': '#stats', 'confidence': 0.95, 'reason': 'data'}], 'fields': [{'path': 'data.activeUsers', 'text': '48,291', 'selector': '#stats > div:nth-of-type(1) > div:nth-of-type(2)'}, {'path': 'data.revenue', 'text': '193.8万', 'selector': '#stats > div:nth-of-type(2) > div:nth-of-type(2)'}, {'path': 'data.errorRate', 'text': '13%', 'selector': '#stats > div:nth-of-type(3) > div:nth-of-type(2)'}]}]"
+      "detail": "count=3 debug=[{'i': 1, 'id': 'd1898627-975b-4eee-86cc-494d3af15131', 'method': 'POST', 'path': '/api/users', 'status': 200, 'regionCount': 1, 'reasons': ['data'], 'regions': [{'selector': '#users', 'confidence': 0.95, 'reason': 'data'}], 'fields': []}, {'i': 2, 'id': 'af275e38-7415-4c31-9b9d-5cd3b4e12d1e', 'method': 'GET', 'path': '/api/posts/88021', 'status': 200, 'regionCount': 1, 'reasons': ['data'], 'regions': [{'selector': '#post', 'confidence': 0.97, 'reason': 'data'}], 'fields': []}, {'i': 3, 'id': 'a50fcb8c-2018-4b04-9230-0f9de67c36a4', 'method': 'GET', 'path': '/api/stats', 'status': 200, 'regionCount': 1, 'reasons': ['data'], 'regions': [{'selector': '#stats', 'confidence': 0.95, 'reason': 'data'}], 'fields': [{'path': 'data.activeUsers', 'text': '48,291', 'selector': '#stats > div:nth-of-type(1) > div:nth-of-type(2)'}, {'path': 'data.revenue', 'text': '193.8万', 'selector': '#stats > div:nth-of-type(2) > div:nth-of-type(2)'}, {'path': 'data.errorRate', 'text': '13%', 'selector': '#stats > div:nth-of-type(3) > div:nth-of-type(2)'}]}]"
     },
     {
       "name": "captured_users",
       "ok": true,
-      "detail": "{'/api/users', '/api/stats', '/api/posts/88021'}"
+      "detail": "{'/api/stats', '/api/users', '/api/posts/88021'}"
     },
     {
       "name": "captured_stats",
       "ok": true,
-      "detail": "{'/api/users', '/api/stats', '/api/posts/88021'}"
+      "detail": "{'/api/stats', '/api/users', '/api/posts/88021'}"
     },
     {
       "name": "captured_post",
       "ok": true,
-      "detail": "{'/api/users', '/api/stats', '/api/posts/88021'}"
+      "detail": "{'/api/stats', '/api/users', '/api/posts/88021'}"
     },
     {
       "name": "mapped_at_least_3",
       "ok": true,
-      "detail": "mapped=3 debug=[{'i': 1, 'id': '0c0328c3-4aa9-4ef7-8d2c-14045dfd31c3', 'method': 'POST', 'path': '/api/users', 'status': 200, 'regionCount': 1, 'reasons': ['data'], 'regions': [{'selector': '#users', 'confidence': 0.95, 'reason': 'data'}], 'fields': []}, {'i': 2, 'id': '62b6f3fb-afe3-4c6e-beca-511ae3e793f5', 'method': 'GET', 'path': '/api/posts/88021', 'status': 200, 'regionCount': 1, 'reasons': ['data'], 'regions': [{'selector': '#post', 'confidence': 0.97, 'reason': 'data'}], 'fields': []}, {'i': 3, 'id': '1d8a199a-2863-4d88-bef0-77ca464c89ab', 'method': 'GET', 'path': '/api/stats', 'status': 200, 'regionCount': 1, 'reasons': ['data'], 'regions': [{'selector': '#stats', 'confidence': 0.95, 'reason': 'data'}], 'fields': [{'path': 'data.activeUsers', 'text': '48,291', 'selector': '#stats > div:nth-of-type(1) > div:nth-of-type(2)'}, {'path': 'data.revenue', 'text': '193.8万', 'selector': '#stats > div:nth-of-type(2) > div:nth-of-type(2)'}, {'path': 'data.errorRate', 'text': '13%', 'selector': '#stats > div:nth-of-type(3) > div:nth-of-type(2)'}]}]"
+      "detail": "mapped=3 debug=[{'i': 1, 'id': 'd1898627-975b-4eee-86cc-494d3af15131', 'method': 'POST', 'path': '/api/users', 'status': 200, 'regionCount': 1, 'reasons': ['data'], 'regions': [{'selector': '#users', 'confidence': 0.95, 'reason': 'data'}], 'fields': []}, {'i': 2, 'id': 'af275e38-7415-4c31-9b9d-5cd3b4e12d1e', 'method': 'GET', 'path': '/api/posts/88021', 'status': 200, 'regionCount': 1, 'reasons': ['data'], 'regions': [{'selector': '#post', 'confidence': 0.97, 'reason': 'data'}], 'fields': []}, {'i': 3, 'id': 'a50fcb8c-2018-4b04-9230-0f9de67c36a4', 'method': 'GET', 'path': '/api/stats', 'status': 200, 'regionCount': 1, 'reasons': ['data'], 'regions': [{'selector': '#stats', 'confidence': 0.95, 'reason': 'data'}], 'fields': [{'path': 'data.activeUsers', 'text': '48,291', 'selector': '#stats > div:nth-of-type(1) > div:nth-of-type(2)'}, {'path': 'data.revenue', 'text': '193.8万', 'selector': '#stats > div:nth-of-type(2) > div:nth-of-type(2)'}, {'path': 'data.errorRate', 'text': '13%', 'selector': '#stats > div:nth-of-type(3) > div:nth-of-type(2)'}]}]"
     },
     {
       "name": "users_region",
       "ok": true,
-      "detail": "[{'i': 1, 'id': '0c0328c3-4aa9-4ef7-8d2c-14045dfd31c3', 'method': 'POST', 'path': '/api/users', 'status': 200, 'regionCount': 1, 'reasons': ['data'], 'regions': [{'selector': '#users', 'confidence': 0.95, 'reason': 'data'}], 'fields': []}]"
+      "detail": "[{'i': 1, 'id': 'd1898627-975b-4eee-86cc-494d3af15131', 'method': 'POST', 'path': '/api/users', 'status': 200, 'regionCount': 1, 'reasons': ['data'], 'regions': [{'selector': '#users', 'confidence': 0.95, 'reason': 'data'}], 'fields': []}]"
     },
     {
       "name": "stats_region",
       "ok": true,
-      "detail": "[{'i': 3, 'id': '1d8a199a-2863-4d88-bef0-77ca464c89ab', 'method': 'GET', 'path': '/api/stats', 'status': 200, 'regionCount': 1, 'reasons': ['data'], 'regions': [{'selector': '#stats', 'confidence': 0.95, 'reason': 'data'}], 'fields': [{'path': 'data.activeUsers', 'text': '48,291', 'selector': '#stats > div:nth-of-type(1) > div:nth-of-type(2)'}, {'path': 'data.revenue', 'text': '193.8万', 'selector': '#stats > div:nth-of-type(2) > div:nth-of-type(2)'}, {'path': 'data.errorRate', 'text': '13%', 'selector': '#stats > div:nth-of-type(3) > div:nth-of-type(2)'}]}]"
+      "detail": "[{'i': 3, 'id': 'a50fcb8c-2018-4b04-9230-0f9de67c36a4', 'method': 'GET', 'path': '/api/stats', 'status': 200, 'regionCount': 1, 'reasons': ['data'], 'regions': [{'selector': '#stats', 'confidence': 0.95, 'reason': 'data'}], 'fields': [{'path': 'data.activeUsers', 'text': '48,291', 'selector': '#stats > div:nth-of-type(1) > div:nth-of-type(2)'}, {'path': 'data.revenue', 'text': '193.8万', 'selector': '#stats > div:nth-of-type(2) > div:nth-of-type(2)'}, {'path': 'data.errorRate', 'text': '13%', 'selector': '#stats > div:nth-of-type(3) > div:nth-of-type(2)'}]}]"
     },
     {
       "name": "post_region",
       "ok": true,
-      "detail": "[{'i': 2, 'id': '62b6f3fb-afe3-4c6e-beca-511ae3e793f5', 'method': 'GET', 'path': '/api/posts/88021', 'status': 200, 'regionCount': 1, 'reasons': ['data'], 'regions': [{'selector': '#post', 'confidence': 0.97, 'reason': 'data'}], 'fields': []}]"
+      "detail": "[{'i': 2, 'id': 'af275e38-7415-4c31-9b9d-5cd3b4e12d1e', 'method': 'GET', 'path': '/api/posts/88021', 'status': 200, 'regionCount': 1, 'reasons': ['data'], 'regions': [{'selector': '#post', 'confidence': 0.97, 'reason': 'data'}], 'fields': []}]"
     },
     {
       "name": "users_data_or_timing",
@@ -157,9 +157,34 @@
       "detail": "Locus"
     },
     {
+      "name": "icon_tooltip",
+      "ok": true,
+      "detail": "复制为 cURL"
+    },
+    {
+      "name": "icon_tooltip_aria",
+      "ok": true,
+      "detail": "复制为 cURL"
+    },
+    {
+      "name": "icon_tooltip_in_view",
+      "ok": true,
+      "detail": "{'x': 1289.6826171875, 'y': 268.8571472167969, 'width': 87.6190185546875, 'height': 25.619049072265625}"
+    },
+    {
+      "name": "icon_tooltip_focus",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "panel_header_narrow",
+      "ok": true,
+      "detail": ""
+    },
+    {
       "name": "details_include_field_path",
       "ok": true,
-      "detail": "GET · 200 · 282.2 ms\nhttp://127.0.0.1:8765/api/stats\n复制地址\n数据匹配（如：48291、1938472、0.13） · 置信度高 · 来源 xhr\n字段路径\ndata.activeUsers\t48,291\ndata.revenue\t193.8万\ndata.errorRate\t13%\ndata.region\t华东节点-上海\ndata.uptimeLabel\t连续在线 47 天\n查询参数\n（无）\n请求头\nAccept\tapplication/json\nX-Demo-Token\tdemo-stats-token\n请求体\n（空）\n响应头\naccess-control-allow-origin\t*\ncache-control\tno-store\ncontent-length\t142\ncontent-type\tapplication/json; charset=utf-8\ndate\tMon, 23 Nov 2026 09:52:27 GMT\nserver\tSimpleHTTP/0.6 Python/3.12.3\n响应体\n[-]{\n\"data\": "
+      "detail": "GET · 200 · 285.5 ms\nhttp://127.0.0.1:8765/api/stats\n复制地址\n数据匹配（如：48291、1938472、0.13） · 置信度高 · 来源 xhr\n字段路径\ndata.activeUsers\t48,291\ndata.revenue\t193.8万\ndata.errorRate\t13%\ndata.region\t华东节点-上海\ndata.uptimeLabel\t连续在线 47 天\n查询参数\n（无）\n请求头\nAccept\tapplication/json\nX-Demo-Token\tdemo-stats-token\n请求体\n（空）\n响应头\naccess-control-allow-origin\t*\ncache-control\tno-store\ncontent-length\t142\ncontent-type\tapplication/json; charset=utf-8\ndate\tMon, 23 Nov 2026 10:29:02 GMT\nserver\tSimpleHTTP/0.6 Python/3.12.3\n响应体\n[-]{\n\"data\": "
     },
     {
       "name": "duration_hides_fast",
@@ -224,12 +249,12 @@
     {
       "name": "public_fetch_captured",
       "ok": true,
-      "detail": "{'count': 5, 'debug': [{'i': 1, 'id': '9520ccee-3c5f-4cd9-9daa-4511bfd7e77a', 'method': 'POST', 'path': '/cdn-cgi/rum', 'status': 204, 'regionCount': 0, 'reasons': [], 'regions': [], 'fields': []}, {'i': 2, 'id': '6acea8f3-36bb-45e3-8a21-4d044da5794e', 'method': 'POST', 'path': '/g/collect', 'status': 0, 'regionCount': 0, 'reasons': [], 'regions': [], 'fields': []}, {'i': 3, 'id': '81d3cdf3-7792-458a-a2f0-453fbf8e4f5b', 'method': 'GET', 'path': '/repos/typicode/json-server', 'status': 200, 'regionCount': 1, 'reasons': ['data'], 'regions': [{'selector': 'main > section:nth-of-type(1)', 'confidence': 0.8036, 'reason': 'data'}], 'fields': [{'path': 'stargazers_count', 'text': '75.8k', 'selector': 'main > section:nth-of-type(1) > p:nth-of-type(4) > a:nth-of-type(1) > span:nth-of-type(2) > span'}, {'path': 'watchers_count', 'text': '75.8k', 'selector': 'main > section:nth-of-type(1) > p:nth-of-type(4) > a:nth-of-type(1) > span:nth-of-type(2) > span'}, {'path': 'watchers', 'text': '75.8k', 'selector': 'main > section:nth-of-type(1) > p:nth-of-type(4) > a:nth-of-type(1) > span:nth-of-type(2) > span'}]}, {'i': 4, 'id': '92271977-d291-4b02-a28c-4511f2401e55', 'method': 'GET', 'path': '/repos/typicode/lowdb', 'status': 200, 'regionCount': 1, 'reasons': ['data'], 'regions': [{'selector': 'main > section:nth-of-type(1)', 'confidence': 0.8036, 'reason': 'data'}], 'fields': [{'path': 'stargazers_count', 'text': '22.6k', 'selector': 'main > section:nth-of-type(1) > p:nth-of-type(4) > a:nth-of-type(2) > span:nth-of-type(2) > span'}, {'path': 'watchers_count', 'text': '22.6k', 'selector': 'main > section:nth-of-type(1) > p:nth-of-type(4) > a:nth-of-type(2) > span:nth-of-type(2) > span'}, {'path': 'watchers', 'text': '22.6k', 'selector': 'main > section:nth-of-type(1) > p:nth-of-type(4) > a:nth-of-type(2) > span:nth-of-type(2) > span'}]}, {'i': 5, 'id': '5aff5968-5142-40c0-973f-b5d0947e1192', 'method': 'GET', 'path': '/users', 'status': 200, 'regionCount': 1, 'reasons': ['data'], 'regions': [{'selector': '#ra-live-users', 'confidence': 0.62, 'reason': 'data'}], 'fields': []}]}"
+      "detail": "{'count': 5, 'debug': [{'i': 1, 'id': '7732fbd4-0e6b-4750-a92c-da002ef40737', 'method': 'GET', 'path': '/repos/typicode/lowdb', 'status': 200, 'regionCount': 1, 'reasons': ['data'], 'regions': [{'selector': 'main > section:nth-of-type(1)', 'confidence': 0.8036, 'reason': 'data'}], 'fields': [{'path': 'stargazers_count', 'text': '22.6k', 'selector': 'main > section:nth-of-type(1) > p:nth-of-type(4) > a:nth-of-type(2) > span:nth-of-type(2) > span'}, {'path': 'watchers_count', 'text': '22.6k', 'selector': 'main > section:nth-of-type(1) > p:nth-of-type(4) > a:nth-of-type(2) > span:nth-of-type(2) > span'}, {'path': 'watchers', 'text': '22.6k', 'selector': 'main > section:nth-of-type(1) > p:nth-of-type(4) > a:nth-of-type(2) > span:nth-of-type(2) > span'}]}, {'i': 2, 'id': '3981a50a-c624-4af0-98a3-d9d7f9de300d', 'method': 'GET', 'path': '/repos/typicode/json-server', 'status': 200, 'regionCount': 1, 'reasons': ['data'], 'regions': [{'selector': 'main > section:nth-of-type(1)', 'confidence': 0.8036, 'reason': 'data'}], 'fields': [{'path': 'stargazers_count', 'text': '75.8k', 'selector': 'main > section:nth-of-type(1) > p:nth-of-type(4) > a:nth-of-type(1) > span:nth-of-type(2) > span'}, {'path': 'watchers_count', 'text': '75.8k', 'selector': 'main > section:nth-of-type(1) > p:nth-of-type(4) > a:nth-of-type(1) > span:nth-of-type(2) > span'}, {'path': 'watchers', 'text': '75.8k', 'selector': 'main > section:nth-of-type(1) > p:nth-of-type(4) > a:nth-of-type(1) > span:nth-of-type(2) > span'}]}, {'i': 3, 'id': '52135a1d-3dab-4441-8cc0-a1a550535550', 'method': 'POST', 'path': '/g/collect', 'status': 0, 'regionCount': 0, 'reasons': [], 'regions': [], 'fields': []}, {'i': 4, 'id': '2e775522-b6eb-46bf-a044-ceeb362aa08f', 'method': 'POST', 'path': '/cdn-cgi/rum', 'status': 204, 'regionCount': 0, 'reasons': [], 'regions': [], 'fields': []}, {'i': 5, 'id': 'e58e435f-7ed6-4428-9495-3c943dec4c18', 'method': 'GET', 'path': '/users', 'status': 200, 'regionCount': 1, 'reasons': ['data'], 'regions': [{'selector': '#ra-live-users', 'confidence': 0.62, 'reason': 'data'}], 'fields': []}]}"
     },
     {
       "name": "public_users_annotated",
       "ok": true,
-      "detail": "{'count': 5, 'debug': [{'i': 1, 'id': '9520ccee-3c5f-4cd9-9daa-4511bfd7e77a', 'method': 'POST', 'path': '/cdn-cgi/rum', 'status': 204, 'regionCount': 0, 'reasons': [], 'regions': [], 'fields': []}, {'i': 2, 'id': '6acea8f3-36bb-45e3-8a21-4d044da5794e', 'method': 'POST', 'path': '/g/collect', 'status': 0, 'regionCount': 0, 'reasons': [], 'regions': [], 'fields': []}, {'i': 3, 'id': '81d3cdf3-7792-458a-a2f0-453fbf8e4f5b', 'method': 'GET', 'path': '/repos/typicode/json-server', 'status': 200, 'regionCount': 1, 'reasons': ['data'], 'regions': [{'selector': 'main > section:nth-of-type(1)', 'confidence': 0.8036, 'reason': 'data'}], 'fields': [{'path': 'stargazers_count', 'text': '75.8k', 'selector': 'main > section:nth-of-type(1) > p:nth-of-type(4) > a:nth-of-type(1) > span:nth-of-type(2) > span'}, {'path': 'watchers_count', 'text': '75.8k', 'selector': 'main > section:nth-of-type(1) > p:nth-of-type(4) > a:nth-of-type(1) > span:nth-of-type(2) > span'}, {'path': 'watchers', 'text': '75.8k', 'selector': 'main > section:nth-of-type(1) > p:nth-of-type(4) > a:nth-of-type(1) > span:nth-of-type(2) > span'}]}, {'i': 4, 'id': '92271977-d291-4b02-a28c-4511f2401e55', 'method': 'GET', 'path': '/repos/typicode/lowdb', 'status': 200, 'regionCount': 1, 'reasons': ['data'], 'regions': [{'selector': 'main > section:nth-of-type(1)', 'confidence': 0.8036, 'reason': 'data'}], 'fields': [{'path': 'stargazers_count', 'text': '22.6k', 'selector': 'main > section:nth-of-type(1) > p:nth-of-type(4) > a:nth-of-type(2) > span:nth-of-type(2) > span'}, {'path': 'watchers_count', 'text': '22.6k', 'selector': 'main > section:nth-of-type(1) > p:nth-of-type(4) > a:nth-of-type(2) > span:nth-of-type(2) > span'}, {'path': 'watchers', 'text': '22.6k', 'selector': 'main > section:nth-of-type(1) > p:nth-of-type(4) > a:nth-of-type(2) > span:nth-of-type(2) > span'}]}, {'i': 5, 'id': '5aff5968-5142-40c0-973f-b5d0947e1192', 'method': 'GET', 'path': '/users', 'status': 200, 'regionCount': 1, 'reasons': ['data'], 'regions': [{'selector': '#ra-live-users', 'confidence': 0.62, 'reason': 'data'}], 'fields': []}]}"
+      "detail": "{'count': 5, 'debug': [{'i': 1, 'id': '7732fbd4-0e6b-4750-a92c-da002ef40737', 'method': 'GET', 'path': '/repos/typicode/lowdb', 'status': 200, 'regionCount': 1, 'reasons': ['data'], 'regions': [{'selector': 'main > section:nth-of-type(1)', 'confidence': 0.8036, 'reason': 'data'}], 'fields': [{'path': 'stargazers_count', 'text': '22.6k', 'selector': 'main > section:nth-of-type(1) > p:nth-of-type(4) > a:nth-of-type(2) > span:nth-of-type(2) > span'}, {'path': 'watchers_count', 'text': '22.6k', 'selector': 'main > section:nth-of-type(1) > p:nth-of-type(4) > a:nth-of-type(2) > span:nth-of-type(2) > span'}, {'path': 'watchers', 'text': '22.6k', 'selector': 'main > section:nth-of-type(1) > p:nth-of-type(4) > a:nth-of-type(2) > span:nth-of-type(2) > span'}]}, {'i': 2, 'id': '3981a50a-c624-4af0-98a3-d9d7f9de300d', 'method': 'GET', 'path': '/repos/typicode/json-server', 'status': 200, 'regionCount': 1, 'reasons': ['data'], 'regions': [{'selector': 'main > section:nth-of-type(1)', 'confidence': 0.8036, 'reason': 'data'}], 'fields': [{'path': 'stargazers_count', 'text': '75.8k', 'selector': 'main > section:nth-of-type(1) > p:nth-of-type(4) > a:nth-of-type(1) > span:nth-of-type(2) > span'}, {'path': 'watchers_count', 'text': '75.8k', 'selector': 'main > section:nth-of-type(1) > p:nth-of-type(4) > a:nth-of-type(1) > span:nth-of-type(2) > span'}, {'path': 'watchers', 'text': '75.8k', 'selector': 'main > section:nth-of-type(1) > p:nth-of-type(4) > a:nth-of-type(1) > span:nth-of-type(2) > span'}]}, {'i': 3, 'id': '52135a1d-3dab-4441-8cc0-a1a550535550', 'method': 'POST', 'path': '/g/collect', 'status': 0, 'regionCount': 0, 'reasons': [], 'regions': [], 'fields': []}, {'i': 4, 'id': '2e775522-b6eb-46bf-a044-ceeb362aa08f', 'method': 'POST', 'path': '/cdn-cgi/rum', 'status': 204, 'regionCount': 0, 'reasons': [], 'regions': [], 'fields': []}, {'i': 5, 'id': 'e58e435f-7ed6-4428-9495-3c943dec4c18', 'method': 'GET', 'path': '/users', 'status': 200, 'regionCount': 1, 'reasons': ['data'], 'regions': [{'selector': '#ra-live-users', 'confidence': 0.62, 'reason': 'data'}], 'fields': []}]}"
     },
     {
       "name": "public_page_no_js_error",

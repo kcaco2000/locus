@@ -495,6 +495,69 @@ def main() -> int:
 
             page.screenshot(path=str(SHOT / "annotations-and-panel.png"), full_page=False)
             print("wrote", SHOT / "annotations-and-panel.png")
+            page.screenshot(path=str(SHOT / "panel-header.png"), full_page=False)
+            print("wrote", SHOT / "panel-header.png")
+
+            curl_btn = page.locator("locus-root button[data-act=curl]")
+            curl_btn.hover()
+            page.locator("locus-root .hint").wait_for(state="visible", timeout=3000)
+            tip_text = page.locator("locus-root .hint").inner_text().strip()
+            check("icon_tooltip", tip_text == "复制为 cURL", tip_text)
+            check("icon_tooltip_aria", curl_btn.get_attribute("aria-label") == "复制为 cURL", curl_btn.get_attribute("aria-label") or "")
+            tip_box = page.locator("locus-root .hint").bounding_box()
+            vp = page.viewport_size
+            tip_inside = bool(
+                tip_box
+                and tip_box["width"] > 8
+                and tip_box["x"] >= -1
+                and tip_box["y"] >= -1
+                and tip_box["x"] + tip_box["width"] <= vp["width"] + 1
+                and tip_box["y"] + tip_box["height"] <= vp["height"] + 1
+            )
+            check("icon_tooltip_in_view", tip_inside, str(tip_box))
+            page.screenshot(path=str(SHOT / "icon-tooltip.png"), full_page=False)
+            print("wrote", SHOT / "icon-tooltip.png")
+
+            page.locator("locus-root button[data-act=export]").focus()
+            page.wait_for_function(
+                """() => {
+                  const tip = document.querySelector('locus-root')?.shadowRoot?.querySelector('.hint');
+                  return !!(tip && !tip.hidden && tip.textContent === '导出 JSON');
+                }""",
+                timeout=3000,
+            )
+            check("icon_tooltip_focus", True, "")
+            page.mouse.move(24, 72)
+            page.evaluate(
+                """() => {
+                  const btn = document.querySelector('locus-root')?.shadowRoot?.activeElement;
+                  if (btn && btn.blur) btn.blur();
+                }"""
+            )
+
+            page.evaluate(
+                """() => {
+                  const panel = document.querySelector('locus-root').shadowRoot.querySelector('.panel');
+                  panel.style.width = '340px';
+                }"""
+            )
+            page.wait_for_timeout(200)
+            narrow_ok = page.evaluate(
+                """() => {
+                  const panel = document.querySelector('locus-root').shadowRoot.querySelector('.panel');
+                  const rows = panel.querySelectorAll('.toolbar, .durbar, .toolrow, .panel-head');
+                  return [...rows].every((row) => row.scrollWidth <= row.clientWidth + 1);
+                }"""
+            )
+            check("panel_header_narrow", narrow_ok, "")
+            page.screenshot(path=str(SHOT / "panel-narrow.png"), full_page=False)
+            print("wrote", SHOT / "panel-narrow.png")
+            page.evaluate(
+                """() => {
+                  const panel = document.querySelector('locus-root').shadowRoot.querySelector('.panel');
+                  panel.style.width = '';
+                }"""
+            )
 
             users_row = page.locator("locus-root").locator(".row").filter(has_text="/api/users")
             if users_row.count():
