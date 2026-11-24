@@ -358,6 +358,12 @@ def exercise_field_display(context, page, check):
         covered_on = region_boxes_cover_tables(page)
         check("field_column_regions_follow_padding", covered_on.get("ok"), str(covered_on))
         page.mouse.move(16, 16)
+        page.evaluate(
+            """() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))"""
+        )
+        page.wait_for_timeout(200)
+        covered_settled = region_boxes_cover_tables(page)
+        check("field_column_regions_settled", covered_settled.get("ok"), str(covered_settled))
         page.screenshot(path=str(SHOT / "column-header.png"), full_page=False)
         detail = page.locator("#detail-table")
         detail.scroll_into_view_if_needed()
