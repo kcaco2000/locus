@@ -19,6 +19,10 @@
     table { border-collapse: collapse; min-width: 1280px; }
     th, td { border-bottom: 1px solid #ebeef5; padding: 0; height: 44px; text-align: left; font-weight: 400; }
     th { background: #f5f7fa; color: #909399; font-size: 13px; }
+    .el-table__header th[colspan] { text-align: center; color: #606266; font-weight: 600; }
+    #detail-table { border-collapse: collapse; width: 100%; min-width: 360px; background: #fff; }
+    #detail-table th, #detail-table td { height: auto; padding: 8px 12px; }
+    #detail-table th { width: 168px; }
     .cell { padding: 0 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 44px; }
     .link { color: #409eff; }
     .ellipsis { display: inline-block; max-width: 140px; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; }
@@ -48,9 +52,14 @@
       <div class="el-table">
         <div class="el-table__header-wrapper">
           <table class="el-table__header">
-            <thead>
+            <thead id="group-head">
               <tr>
-                <th><div class="cell">序号</div></th>
+                <th rowspan="2"><div class="cell">序号</div></th>
+                <th colspan="6"><div class="cell">身份</div></th>
+                <th colspan="4"><div class="cell">档案</div></th>
+                <th colspan="3"><div class="cell">筛查</div></th>
+              </tr>
+              <tr>
                 <th><div class="cell">地市</div></th>
                 <th><div class="cell">区县</div></th>
                 <th><div class="cell">儿童姓名</div></th>
@@ -73,12 +82,17 @@
         </div>
         <div class="el-table__fixed">
           <div class="el-table__fixed-header-wrapper">
-            <table><thead><tr>
-              <th><div class="cell">序号</div></th>
-              <th><div class="cell">地市</div></th>
-              <th><div class="cell">区县</div></th>
-              <th><div class="cell">儿童姓名</div></th>
-            </tr></thead></table>
+            <table><thead>
+              <tr>
+                <th rowspan="2"><div class="cell">序号</div></th>
+                <th colspan="3"><div class="cell">身份</div></th>
+              </tr>
+              <tr>
+                <th><div class="cell">地市</div></th>
+                <th><div class="cell">区县</div></th>
+                <th><div class="cell">儿童姓名</div></th>
+              </tr>
+            </thead></table>
           </div>
           <div class="el-table__fixed-body-wrapper">
             <table><tbody id="fixed-body"></tbody></table>
@@ -86,10 +100,13 @@
         </div>
         <div class="el-table__fixed-right">
           <div class="el-table__fixed-header-wrapper">
-            <table><thead><tr>
-              <th><div class="cell">初筛次数</div></th>
-              <th><div class="cell">复筛次数</div></th>
-            </tr></thead></table>
+            <table><thead>
+              <tr><th colspan="2"><div class="cell">筛查</div></th></tr>
+              <tr>
+                <th><div class="cell">初筛次数</div></th>
+                <th><div class="cell">复筛次数</div></th>
+              </tr>
+            </thead></table>
           </div>
           <div class="el-table__fixed-body-wrapper">
             <table><tbody id="fixed-right-body"></tbody></table>
@@ -104,6 +121,10 @@
       </div>
     </div>
     <div class="side">
+      <section id="detail-card">
+        <h2>档案详情</h2>
+        <table id="detail-table"><tbody id="detail-body"></tbody></table>
+      </section>
       <section id="user-card"><h2>当前用户</h2><div id="user-body">加载中…</div></section>
       <section id="stats-card"><h2>筛查统计</h2><div id="stats-body">加载中…</div></section>
       <section id="dict-card"><h2>地市字典</h2><div id="dict-body">加载中…</div></section>
@@ -166,9 +187,37 @@
       fill("fixed-right-body", records, ["firstCount", "reCount"]);
     }
     function load(url) { return fetch(url).then(function (r) { return r.json(); }); }
+    var DETAIL_FIELDS = [
+      ["childName", "儿童姓名"],
+      ["gender", "性别"],
+      ["idNo", "儿童证件号"],
+      ["birthday", "出生日期"],
+      ["ageText", "当前年龄"],
+      ["orgName", "建档单位"],
+      ["city", "地市"],
+      ["district", "区县"]
+    ];
+    function renderDetail(rec) {
+      var body = document.getElementById("detail-body");
+      body.innerHTML = "";
+      DETAIL_FIELDS.forEach(function (pair) {
+        var tr = document.createElement("tr");
+        var th = document.createElement("th");
+        th.scope = "row";
+        th.textContent = pair[1];
+        var td = document.createElement("td");
+        td.setAttribute("data-k", pair[0]);
+        var value = rec[pair[0]];
+        td.textContent = pair[0] === "idNo" ? maskId(value) : (value == null ? "" : String(value));
+        tr.appendChild(th);
+        tr.appendChild(td);
+        body.appendChild(tr);
+      });
+    }
 
     window.__locusExpect = [
-      { path: "/api/children/search", selector: "#record-table .el-table" }
+      { path: "/api/children/search", selector: "#record-table .el-table" },
+      { path: "/api/children/detail", selector: "#detail-table" }
     ];
 
     load("/api/dict/districts").then(function (res) {
@@ -190,7 +239,11 @@
         load("/api/children/search").then(function (search) {
           var records = (search.data && search.data.records) || [];
           renderTable(records);
-          load("/api/children/detail");
+          return load("/api/children/detail").then(function (detail) {
+            renderDetail((detail && detail.data) || {});
+            return records;
+          });
+        }).then(function (records) {
           var expectFields = [];
           records.forEach(function (rec, i) {
             KEYS.forEach(function (key) {
