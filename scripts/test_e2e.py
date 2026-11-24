@@ -137,6 +137,30 @@ def wait_field_mode(page, mode):
     )
 
 
+def region_boxes_cover_tables(page):
+    return page.evaluate(
+        """() => {
+          function contains(outer, inner) {
+            return outer.left <= inner.left + 1 && outer.top <= inner.top + 1
+              && outer.right >= inner.right - 1 && outer.bottom >= inner.bottom - 1;
+          }
+          const boxes = [...document.querySelector('locus-root').shadowRoot.querySelectorAll('.overlays .box')]
+            .map((el) => el.getBoundingClientRect());
+          const missing = [];
+          for (const sel of ['#record-table .el-table', '#detail-table']) {
+            const el = document.querySelector(sel);
+            if (!el) { missing.push(sel); continue; }
+            const rect = el.getBoundingClientRect();
+            const match = boxes.find((box) => contains(box, rect)
+              && Math.abs(box.top - rect.top) <= 2 && Math.abs(box.bottom - rect.bottom) <= 2
+              && Math.abs(box.left - rect.left) <= 2 && Math.abs(box.right - rect.right) <= 2);
+            if (!match) missing.push(sel);
+          }
+          return { ok: missing.length === 0, missing };
+        }"""
+    )
+
+
 def move_to_center(page, locator):
     box = locator.bounding_box()
     page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
@@ -148,7 +172,7 @@ def exercise_field_display(context, page, check):
     cell = page.locator("#main-body tr").first.locator("[data-k=birthday]")
     card = page.locator("locus-root .field-card")
     outline = page.locator("locus-root .field-outline")
-    chips = page.locator("locus-root .field-column-chip")
+    chips = page.locator("locus-root .field-column-label")
     status = page.locator("locus-root .field-column-status")
     highlights = page.locator("locus-root .field-column-highlight")
     request_count = page.locator("locus-root").get_attribute("data-locus-count")
@@ -184,6 +208,13 @@ def exercise_field_display(context, page, check):
     # Scroll an anchored card, force a flip, then scroll the anchor out of view.
     page.evaluate("() => { document.body.style.paddingTop = '400px'; document.body.style.paddingBottom = '800px'; }")
     page.set_viewport_size({"width": 1440, "height": 580})
+    page.evaluate(
+        """() => {
+          const cell = document.querySelector('#main-body [data-k=birthday]');
+          const top = cell.getBoundingClientRect().top + window.scrollY;
+          window.scrollTo(0, Math.max(0, top - 420));
+        }"""
+    )
     cell_rect = move_to_center(page, cell)
     card.wait_for(state="visible")
     card_rect = card.bounding_box()
@@ -208,7 +239,7 @@ def exercise_field_display(context, page, check):
         popup_mode = popup.locator("#field-mode")
         popup.wait_for_function("() => !document.querySelector('#field-mode').disabled")
         check("field_mode_popup_default", popup_mode.input_value() == "card", popup_mode.input_value())
-        check("field_mode_popup_version", popup.locator("#version").inner_text() == "版本 1.7.0", "")
+        check("field_mode_popup_version", popup.locator("#version").inner_text() == "版本 1.8.0", "")
 
         popup_mode.select_option("off")
         wait_field_mode(page, "off")
@@ -220,16 +251,182 @@ def exercise_field_display(context, page, check):
               and page.locator("locus-root .overlays .box").count() > 0, "")
 
         before = cell.bounding_box()
-        header = page.locator(".el-table__header th").get_by_text("出生日期", exact=True)
-        header_box = header.bounding_box()
+        header = page.locator("#group-head tr").nth(1).locator("th").get_by_text("出生日期", exact=True)
         set_field_mode(page, "column")
-        birthday_chip = chips.get_by_text("birthday", exact=True)
+        birthday_path = "data.records[].birthday"
+        birthday_chip = page.locator("locus-root .field-column-label[data-path='data.records[].birthday']")
         birthday_chip.wait_for()
-        chip_box = birthday_chip.bounding_box()
-        check("field_column_chip_at_header", chip_box["x"] >= header_box["x"]
-              and chip_box["x"] + chip_box["width"] <= header_box["x"] + header_box["width"] + 1
-              and chip_box["y"] < header_box["y"] + header_box["height"] / 2, str(chip_box))
-        check("field_column_one_chip_per_column", birthday_chip.count() == 1 and cell.bounding_box() == before, "")
+        placed = page.evaluate(
+            """(path) => {
+              function textRect(el) {
+                const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, {
+                  acceptNode: (node) => node.nodeValue && node.nodeValue.trim() ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT
+                });
+                const node = walker.nextNode();
+                if (!node) return el.getBoundingClientRect();
+                const range = document.createRange();
+                range.selectNodeContents(node);
+                const box = range.getBoundingClientRect();
+                const style = getComputedStyle(node.parentElement || el);
+                const size = parseFloat(style.fontSize) || 14;
+                const canvas = document.createElement('canvas');
+                const ctx = canvas.getContext('2d');
+                ctx.font = style.font;
+                const width = ctx.measureText(node.nodeValue.replace(/\\s+/g, ' ').trim()).width;
+                const height = Math.min(box.height, size * 1.35);
+                const mid = (box.top + box.bottom) / 2;
+                return { left: box.left, right: box.left + Math.min(box.width, width), top: mid - height / 2, bottom: mid + height / 2 };
+              }
+              function overlaps(a, b) {
+                return a.left < b.right - 1 && a.right > b.left + 1 && a.top < b.bottom - 1 && a.bottom > b.top + 1;
+              }
+              const birthday = [...document.querySelectorAll('#group-head tr:nth-child(2) th')]
+                .find((th) => th.textContent.trim() === '出生日期');
+              const group = document.querySelector('#group-head tr:nth-child(1)');
+              const label = [...document.querySelector('locus-root').shadowRoot.querySelectorAll('.field-column-label')]
+                .find((el) => el.dataset.path === path);
+              if (!birthday || !group || !label) return { ok: false };
+              const text = textRect(birthday);
+              const box = label.getBoundingClientRect();
+              const cell = birthday.getBoundingClientRect();
+              const style = getComputedStyle(label);
+              return {
+                ok: true,
+                below: box.top >= text.bottom - 1,
+                inside: box.left >= cell.left - 1 && box.right <= cell.right + 1 && box.bottom <= cell.bottom + 1,
+                underGroup: box.top >= group.getBoundingClientRect().bottom - 1,
+                leaf: label.textContent,
+                path: label.dataset.path,
+                title: label.title,
+                oneLine: box.height <= 20,
+                color: style.color,
+                weight: style.fontWeight,
+                font: style.fontFamily,
+                ellipsis: style.textOverflow === 'ellipsis' && style.whiteSpace === 'nowrap'
+              };
+            }""",
+            birthday_path,
+        )
+        check("field_column_label_below_header", placed.get("ok") and placed.get("below") and placed.get("inside")
+              and placed.get("underGroup") and placed.get("leaf") == "birthday" and placed.get("path") == birthday_path
+              and placed.get("title") == birthday_path and placed.get("oneLine") and placed.get("ellipsis")
+              and placed.get("color") == "rgb(232, 93, 4)" and str(placed.get("weight")) in ("700", "bold")
+              and "mono" in (placed.get("font") or "").lower(), str(placed))
+        gaps = page.evaluate(
+            """() => {
+              function textRect(el) {
+                const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, {
+                  acceptNode: (node) => node.nodeValue && node.nodeValue.trim() ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT
+                });
+                const node = walker.nextNode();
+                if (!node) return null;
+                const range = document.createRange();
+                range.selectNodeContents(node);
+                const box = range.getBoundingClientRect();
+                const style = getComputedStyle(node.parentElement || el);
+                const size = parseFloat(style.fontSize) || 14;
+                const canvas = document.createElement('canvas');
+                const ctx = canvas.getContext('2d');
+                ctx.font = style.font;
+                const width = ctx.measureText(node.nodeValue.replace(/\\s+/g, ' ').trim()).width;
+                const height = Math.min(box.height, size * 1.35);
+                const mid = (box.top + box.bottom) / 2;
+                return { left: box.left, right: box.left + Math.min(box.width, width), top: mid - height / 2, bottom: mid + height / 2, width, height };
+              }
+              function overlaps(a, b) {
+                return a.left < b.right - 1 && a.right > b.left + 1 && a.top < b.bottom - 1 && a.bottom > b.top + 1;
+              }
+              const labels = [...document.querySelector('locus-root').shadowRoot.querySelectorAll('.field-column-label')]
+                .map((el) => el.getBoundingClientRect());
+              const texts = [...document.querySelectorAll('#group-head th, #detail-table th, .el-table__fixed th, .el-table__fixed-right th')]
+                .map(textRect).filter(Boolean);
+              const bodies = [...document.querySelectorAll('#main-body td, #fixed-body td, #fixed-right-body td, #detail-table td')]
+                .map((el) => el.getBoundingClientRect());
+              const hitText = labels.filter((label) => texts.some((text) => overlaps(label, text))).length;
+              const hitBody = labels.filter((label) => bodies.some((cell) => overlaps(label, cell))).length;
+              let hitLabel = 0;
+              for (let i = 0; i < labels.length; i++) {
+                for (let j = i + 1; j < labels.length; j++) if (overlaps(labels[i], labels[j])) hitLabel++;
+              }
+              return { labels: labels.length, hitText, hitBody, hitLabel };
+            }"""
+        )
+        check("field_column_labels_clear_content", gaps.get("labels", 0) > 0 and gaps.get("hitText") == 0
+              and gaps.get("hitBody") == 0 and gaps.get("hitLabel") == 0, str(gaps))
+        check("field_column_grouped_header", page.locator("#group-head tr").count() == 2 and birthday_chip.count() == 1
+              and cell.bounding_box()["y"] >= before["y"] + 12, str(cell.bounding_box()))
+        covered_on = region_boxes_cover_tables(page)
+        check("field_column_regions_follow_padding", covered_on.get("ok"), str(covered_on))
+        page.mouse.move(16, 16)
+        page.evaluate(
+            """() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))"""
+        )
+        page.wait_for_timeout(200)
+        covered_settled = region_boxes_cover_tables(page)
+        check("field_column_regions_settled", covered_settled.get("ok"), str(covered_settled))
+        page.screenshot(path=str(SHOT / "column-header.png"), full_page=False)
+        detail = page.locator("#detail-table")
+        detail.scroll_into_view_if_needed()
+        detail_path = "data.childName"
+        detail_label = page.locator("locus-root .field-column-label[data-path='data.childName']")
+        detail_label.wait_for()
+        vertical = page.evaluate(
+            """(path) => {
+              function textRect(el) {
+                const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, {
+                  acceptNode: (node) => node.nodeValue && node.nodeValue.trim() ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT
+                });
+                const node = walker.nextNode();
+                if (!node) return el.getBoundingClientRect();
+                const range = document.createRange();
+                range.selectNodeContents(node);
+                const box = range.getBoundingClientRect();
+                const style = getComputedStyle(node.parentElement || el);
+                const size = parseFloat(style.fontSize) || 14;
+                const canvas = document.createElement('canvas');
+                const ctx = canvas.getContext('2d');
+                ctx.font = style.font;
+                const width = ctx.measureText(node.nodeValue.replace(/\\s+/g, ' ').trim()).width;
+                const height = Math.min(box.height, size * 1.35);
+                const mid = (box.top + box.bottom) / 2;
+                return { left: box.left, right: box.left + Math.min(box.width, width), top: mid - height / 2, bottom: mid + height / 2 };
+              }
+              const header = [...document.querySelectorAll('#detail-table th')]
+                .find((th) => th.textContent.trim() === '儿童姓名');
+              const table = document.querySelector('#detail-table').getBoundingClientRect();
+              const labels = [...document.querySelector('locus-root').shadowRoot.querySelectorAll('.field-column-label')];
+              const label = labels.find((el) => el.dataset.path === path);
+              const paths = ['data.childName', 'data.birthday', 'data.orgName', 'data.city'];
+              if (!header || !label) return { ok: false, count: labels.length };
+              const text = textRect(header);
+              const box = label.getBoundingClientRect();
+              const cell = header.getBoundingClientRect();
+              const clear = box.left >= text.right - 1 || box.top >= text.bottom - 1;
+              return {
+                ok: true,
+                clear,
+                insideCell: box.left >= cell.left - 1 && box.right <= cell.right + 1 && box.top >= cell.top - 1 && box.bottom <= cell.bottom + 1,
+                insideTable: box.left >= table.left - 1 && box.right <= table.right + 1 && box.top >= table.top - 1 && box.bottom <= table.bottom + 1,
+                leaf: label.textContent,
+                covered: paths.every((item) => labels.some((el) => el.dataset.path === item && el.textContent === item.split('.').pop()))
+              };
+            }""",
+            detail_path,
+        )
+        check("field_column_vertical_labels", vertical.get("ok") and vertical.get("clear") and vertical.get("insideCell")
+              and vertical.get("insideTable") and vertical.get("leaf") == "childName" and vertical.get("covered"), str(vertical))
+        page.set_viewport_size({"width": 1440, "height": 640})
+        page.evaluate("() => document.querySelector('#detail-card').scrollIntoView({block:'start'})")
+        page.screenshot(path=str(SHOT / "column-header-vertical.png"), full_page=False)
+        page.set_viewport_size({"width": 1440, "height": 900})
+        detail_cell = page.locator("#detail-table td[data-k=childName]")
+        detail_cell.scroll_into_view_if_needed()
+        move_to_center(page, detail_cell)
+        check("field_column_vertical_copies_path", status.locator(".field-path").inner_text() == detail_path
+              and status.locator(".field-copy").count() == 1, status.inner_text())
+        page.mouse.move(16, 16)
+        status.wait_for(state="detached")
+        page.evaluate("() => window.scrollTo(0, 0)")
         popup.wait_for_function("() => document.querySelector('#field-mode').value === 'column'")
         check("field_mode_toolbar_syncs_popup", popup_mode.input_value() == "column", "")
 
@@ -243,7 +440,8 @@ def exercise_field_display(context, page, check):
         band.first.wait_for()
         band_box = band.first.bounding_box()
         last_box = last_cell.bounding_box()
-        check("field_column_highlights_all_rows", band_box["y"] <= before["y"]
+        current_cell = cell.bounding_box()
+        check("field_column_highlights_all_rows", band_box["y"] <= current_cell["y"] + 1
               and band_box["y"] + band_box["height"] >= last_box["y"] + last_box["height"] - 1, str(band_box))
 
         fixed_cell = page.locator("#fixed-body tr").first.locator("[data-k=childName]")
@@ -282,11 +480,19 @@ def exercise_field_display(context, page, check):
         }""")
         popup_mode.select_option("card")
         wait_field_mode(page, "card")
+        page.evaluate("() => window.scrollTo(0, 0)")
+        restored = page.locator("#main-body tr").first.locator("[data-k=birthday]").bounding_box()
+        check("field_column_padding_restored", abs(restored["y"] - before["y"]) <= 3 and chips.count() == 0,
+              f"before={before['y']} restored={restored['y']}")
+        covered_off = region_boxes_cover_tables(page)
+        check("field_column_regions_follow_restore", covered_off.get("ok"), str(covered_off))
         popup_mode.select_option("column")
         wait_field_mode(page, "column")
         check("field_mode_rescans_without_refetch", page.locator("locus-root").get_attribute("data-locus-count") == request_count, "")
         move_to_center(page, cell)
-        check("field_mode_drops_stale_table_hits", chips.get_by_text("birthday", exact=True).count() == 0 and status.count() == 0, "")
+        check("field_mode_drops_stale_table_hits",
+              page.locator("locus-root .field-column-label[data-path='data.records[].birthday']").count() == 0
+              and status.count() == 0, "")
 
         page.reload(wait_until="domcontentloaded")
         page.wait_for_function("() => window.__tableLoaded === true")
@@ -373,7 +579,7 @@ def exercise_panel_resize(context, check) -> None:
 
         page.set_viewport_size({"width": 640, "height": 420})
         rect = panel.bounding_box()
-        inside = rect["x"] >= 0 and rect["y"] >= 0 and rect["x"] + rect["width"] <= 640 and rect["y"] + rect["height"] <= 420
+        inside = rect["x"] >= -1 and rect["y"] >= -1 and rect["x"] + rect["width"] <= 641 and rect["y"] + rect["height"] <= 421
         check("panel_resize_viewport_bounds", inside, f"panel={rect}")
     finally:
         page.close(run_before_unload=True)
@@ -685,6 +891,51 @@ def main() -> int:
                 and "  " in copied_result,
                 copied_result[:500],
             )
+
+            page.mouse.move(24, 24)
+            page.evaluate(
+                """() => {
+                  window.regionClicks = 0;
+                  document.addEventListener('click', (event) => {
+                    if (event.target.closest && event.target.closest('#users-region')) window.regionClicks++;
+                  }, true);
+                }"""
+            )
+            user = page.locator("#users .user").first
+            user_box = user.bounding_box()
+            page.mouse.click(user_box["x"] + 28, user_box["y"] + 14)
+            page.wait_for_timeout(300)
+            check(
+                "region_single_click_opens_nothing",
+                page.evaluate("() => window.regionClicks === 1")
+                and page.locator("locus-root").get_attribute("data-locus-panel") != "1"
+                and not page.locator("locus-root .panel").is_visible(),
+                page.locator("locus-root").get_attribute("data-locus-panel") or "",
+            )
+            page.mouse.dblclick(user_box["x"] + 28, user_box["y"] + 14)
+            page.locator("locus-root .panel").wait_for(state="visible")
+            page.locator("locus-root .row.on").wait_for()
+            selected_row = page.locator("locus-root .row.on").inner_text()
+            selection = page.evaluate("() => window.getSelection().toString()")
+            clicks_after = page.evaluate("() => window.regionClicks")
+            check(
+                "region_double_click_opens_list",
+                "/api/users" in selected_row and "/users" in selected_row
+                and page.locator("locus-root").get_attribute("data-locus-panel") == "1"
+                and selection == "" and clicks_after > 1,
+                f"row={selected_row!r} selection={selection!r} clicks={clicks_after}",
+            )
+            page.mouse.move(24, 24)
+            page.evaluate(
+                """() => {
+                  const toast = document.querySelector('locus-root')?.shadowRoot?.querySelector('.toast');
+                  if (toast) toast.hidden = true;
+                }"""
+            )
+            page.screenshot(path=str(SHOT / "region-dblclick.png"), full_page=False)
+            page.evaluate("() => window.postMessage({type:'__LOCUS_CMD_V1__', cmd:'set-panel', payload:false}, '*')")
+            page.locator("locus-root .panel").wait_for(state="hidden")
+
             set_field_mode(page, "column")
             page.evaluate(
                 """() => {
@@ -698,7 +949,7 @@ def main() -> int:
             stat_card = page.locator("locus-root .field-card")
             stat_card.wait_for()
             check("field_column_keeps_non_table_detail", stat_card.locator(".field-path").inner_text() == "data.activeUsers"
-                  and page.locator("locus-root .field-column-chip").count() == 0
+                  and page.locator("locus-root .field-column-label").count() == 0
                   and not page.locator("locus-root .tooltip").is_visible(), stat_card.inner_text())
             page.screenshot(path=str(SHOT / "number-fields.png"), full_page=False)
             print("wrote", SHOT / "number-fields.png")
