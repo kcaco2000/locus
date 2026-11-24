@@ -1891,6 +1891,37 @@
       );
     });
     ov.innerHTML = html.join("");
+    syncRegionObservers();
+  }
+
+  let regionResizeObserver = null;
+  let regionResizeObserved = new Set();
+
+  function syncRegionObservers() {
+    if (typeof ResizeObserver !== "function") return;
+    if (!regionResizeObserver) {
+      regionResizeObserver = new ResizeObserver(function () {
+        scheduleOverlaySync();
+        scheduleColumns();
+      });
+    }
+    const next = new Set();
+    if (state.annotateOn) {
+      groupRegionsByElement().forEach(function (_items, el) {
+        if (el && el.isConnected) next.add(el);
+      });
+    }
+    for (const header of headerPads.keys()) {
+      const root = header.closest(".el-table, table");
+      if (root && root.isConnected) next.add(root);
+    }
+    for (const el of regionResizeObserved) {
+      if (!next.has(el)) regionResizeObserver.unobserve(el);
+    }
+    for (const el of next) {
+      if (!regionResizeObserved.has(el)) regionResizeObserver.observe(el);
+    }
+    regionResizeObserved = next;
   }
 
   function fieldPathsFor(id) {
@@ -2178,14 +2209,17 @@
   }
 
   function restoreHeaderPads(keep) {
+    let changed = false;
     for (const header of [...headerPads.keys()]) {
       if (keep && keep.has(header)) continue;
       restoreHeaderPad(header);
+      changed = true;
     }
+    return changed;
   }
 
   function ensureHeaderPad(header) {
-    if (!header || !header.isConnected || headerPads.has(header)) return;
+    if (!header || !header.isConnected || headerPads.has(header)) return false;
     const computed = getComputedStyle(header);
     const currentPad = parseFloat(computed.paddingBottom) || 0;
     const currentHeight = header.getBoundingClientRect().height;
@@ -2199,6 +2233,7 @@
     header.style.height = "auto";
     header.style.paddingBottom = (currentPad + LABEL_PAD) + "px";
     header.style.minHeight = (currentHeight + LABEL_PAD) + "px";
+    return true;
   }
 
   function labelFitsBeside(header, path) {
@@ -2211,20 +2246,26 @@
 
   function reserveHeaderRoom() {
     const keep = new Set();
+    let added = false;
     for (const view of new Set(columnViews.values())) {
       for (const header of view.heads.keys()) {
-        ensureHeaderPad(header);
+        added = ensureHeaderPad(header) || added;
         keep.add(header);
       }
     }
     for (const view of rowHeaderViews.values()) {
       for (const [header, column] of view.headers) {
         if (labelFitsBeside(header, column.path)) continue;
-        ensureHeaderPad(header);
+        added = ensureHeaderPad(header) || added;
         keep.add(header);
       }
     }
-    restoreHeaderPads(keep);
+    const removed = restoreHeaderPads(keep);
+    if (added || removed) {
+      if (state.annotateOn) renderOverlays();
+      scheduleColumns();
+    }
+    syncRegionObservers();
   }
 
   function intersectRects(a, b) {
@@ -2433,6 +2474,8 @@
       rowHeaderViews.clear();
       restoreHeaderPads(null);
       shadow().querySelector(".field-columns").replaceChildren();
+      if (state.annotateOn) renderOverlays();
+      syncRegionObservers();
       return;
     }
     columnSignals = new AbortController();

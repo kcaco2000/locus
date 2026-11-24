@@ -137,6 +137,30 @@ def wait_field_mode(page, mode):
     )
 
 
+def region_boxes_cover_tables(page):
+    return page.evaluate(
+        """() => {
+          function contains(outer, inner) {
+            return outer.left <= inner.left + 1 && outer.top <= inner.top + 1
+              && outer.right >= inner.right - 1 && outer.bottom >= inner.bottom - 1;
+          }
+          const boxes = [...document.querySelector('locus-root').shadowRoot.querySelectorAll('.overlays .box')]
+            .map((el) => el.getBoundingClientRect());
+          const missing = [];
+          for (const sel of ['#record-table .el-table', '#detail-table']) {
+            const el = document.querySelector(sel);
+            if (!el) { missing.push(sel); continue; }
+            const rect = el.getBoundingClientRect();
+            const match = boxes.find((box) => contains(box, rect)
+              && Math.abs(box.top - rect.top) <= 2 && Math.abs(box.bottom - rect.bottom) <= 2
+              && Math.abs(box.left - rect.left) <= 2 && Math.abs(box.right - rect.right) <= 2);
+            if (!match) missing.push(sel);
+          }
+          return { ok: missing.length === 0, missing };
+        }"""
+    )
+
+
 def move_to_center(page, locator):
     box = locator.bounding_box()
     page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
@@ -331,6 +355,8 @@ def exercise_field_display(context, page, check):
               and gaps.get("hitBody") == 0 and gaps.get("hitLabel") == 0, str(gaps))
         check("field_column_grouped_header", page.locator("#group-head tr").count() == 2 and birthday_chip.count() == 1
               and cell.bounding_box()["y"] >= before["y"] + 12, str(cell.bounding_box()))
+        covered_on = region_boxes_cover_tables(page)
+        check("field_column_regions_follow_padding", covered_on.get("ok"), str(covered_on))
         page.mouse.move(16, 16)
         page.screenshot(path=str(SHOT / "column-header.png"), full_page=False)
         detail = page.locator("#detail-table")
@@ -452,6 +478,8 @@ def exercise_field_display(context, page, check):
         restored = page.locator("#main-body tr").first.locator("[data-k=birthday]").bounding_box()
         check("field_column_padding_restored", abs(restored["y"] - before["y"]) <= 3 and chips.count() == 0,
               f"before={before['y']} restored={restored['y']}")
+        covered_off = region_boxes_cover_tables(page)
+        check("field_column_regions_follow_restore", covered_off.get("ok"), str(covered_off))
         popup_mode.select_option("column")
         wait_field_mode(page, "column")
         check("field_mode_rescans_without_refetch", page.locator("locus-root").get_attribute("data-locus-count") == request_count, "")
