@@ -8,7 +8,6 @@
 
   const CHANNEL = "__LOCUS_CAPTURE_V1__";
   const MAX_RECORDS = 500;
-  const MATCH_WINDOW_MS = 3000;
   const TIMING_WINDOW_MS = 1500;
   const MAX_SCAN_NODES = 8000;
   const MAX_VALUES = 80;
@@ -63,10 +62,11 @@
     panelHeight: 0,
     filters: { q: "", method: "", status: "", minDuration: 0 },
     host: null,
-    uiBound: false,
-    matchTimers: new Map(),
-    matchUntil: new Map()
+    uiBound: false
   };
+
+  const fieldMatchCache = new Map();
+  let matchedNodes = new Map();
 
   function colorFor(id) {
     let h = 0;
@@ -159,7 +159,6 @@
       const dropped = state.records.splice(0, state.records.length - MAX_RECORDS);
       dropped.forEach((r) => {
         state.mappings.delete(r.id);
-        clearMatchTimers(r.id);
       });
     }
     try {
@@ -167,7 +166,7 @@
         void chrome.runtime.lastError;
       });
     } catch (_) {}
-    scheduleMatch(record);
+    scheduleMatch();
     if (isTop) renderPanelSoft();
     updateDebug();
   }
@@ -219,20 +218,14 @@
     if (text == null) return null;
     const t = String(text).trim();
     if (!t || t.length > 40) return null;
-    let m = t.match(/^([+-]?[\d,]+(?:\.\d+)?)\s*%$/);
+    let m = t.match(/^([+-]?(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d+)?)\s*(%|万|[kK])$/);
     if (m) {
       const n = parseFloat(m[1].replace(/,/g, ""));
-      return Number.isFinite(n) ? { value: n / 100, kind: "percent" } : null;
-    }
-    m = t.match(/^([+-]?[\d,]+(?:\.\d+)?)\s*万$/);
-    if (m) {
-      const n = parseFloat(m[1].replace(/,/g, ""));
-      return Number.isFinite(n) ? { value: n * 10000, kind: "wan" } : null;
-    }
-    m = t.match(/^([+-]?[\d,]+(?:\.\d+)?)\s*[kK]$/);
-    if (m) {
-      const n = parseFloat(m[1].replace(/,/g, ""));
-      return Number.isFinite(n) ? { value: n * 1000, kind: "k" } : null;
+      const scale = m[2] === "%" ? 0.01 : m[2] === "万" ? 10000 : 1000;
+      const digits = (m[1].split(".")[1] || "").length;
+      return Number.isFinite(n) && digits <= 20
+        ? { value: n * scale, shown: n, scale: scale, digits: digits,
+          kind: m[2] === "%" ? "percent" : m[2] === "万" ? "wan" : "k" } : null;
     }
     m = t.match(/^[¥￥$€]\s*([+-]?[\d,]+(?:\.\d+)?)$/);
     if (m) {
@@ -257,9 +250,9 @@
     if (typeof raw !== "number" || !Number.isFinite(raw)) return false;
     const got = loose.value;
     if (typeof got !== "number" || !Number.isFinite(got)) return false;
-    if (loose.kind === "percent") return Math.abs(raw) <= 1 && Math.abs(raw - got) <= 0.002;
-    if (loose.kind === "wan" || loose.kind === "k") {
-      return Math.abs(raw - got) / Math.max(Math.abs(raw), 1) <= 0.015;
+    if (loose.scale) {
+      if (loose.kind === "percent" && Math.abs(raw) > 1) return false;
+      return Number((raw / loose.scale).toFixed(loose.digits)) === loose.shown;
     }
     return Math.abs(raw - got) <= 1e-6;
   }
@@ -322,13 +315,14 @@
       const key = path + "|" + str.toLowerCase();
       if (seen.has(key) || fields.length > 140) return;
       seen.add(key);
+      const numeric = numericString(str, path);
       fields.push({
         path: path || "text",
         text: str,
-        numeric: null,
-        kind: "string",
-        weight: fieldWeight(str, "string"),
-        forms: [str]
+        numeric: numeric,
+        kind: numeric === null ? "string" : "number",
+        weight: fieldWeight(numeric === null ? str : numeric, numeric === null ? "string" : "number"),
+        forms: numeric === null ? [str] : numberForms(numeric)
       });
     }
     function walk(v, path, depth) {
@@ -359,19 +353,54 @@
     return rec._fields;
   }
 
+  function numericString(value, path) {
+    // Identifiers must retain leading zeros and full precision; never round them.
+    const key = String(path || "").split(".").pop().replace(/\[\d+\]/g, "");
+    if (/(?:id|code|no|number|phone|mobile|tel|zip|postal|card|token|date|time|version)$/i.test(key)) return null;
+    if (!/^[+-]?(?:0|[1-9]\d*)(?:\.\d+)?$/.test(value) || value.replace(/\D/g, "").length > 15) return null;
+    const n = Number(value);
+    return Number.isFinite(n) && Math.abs(n) <= Number.MAX_SAFE_INTEGER ? n : null;
+  }
+
+  function requestFamily(record) {
+    try {
+      const url = new URL(record.url, location.href);
+      return (record.method || "GET").toUpperCase() + " " + url.origin + url.pathname;
+    } catch (_) { return (record.method || "GET") + " " + record.url; }
+  }
+
   function buildOwnerMap() {
     const map = new Map();
     for (let i = 0; i < state.records.length; i++) {
       const fields = ensureFields(state.records[i]);
+      const family = requestFamily(state.records[i]);
       const seen = new Set();
       for (let j = 0; j < fields.length; j++) {
         const key = String(fields[j].text).trim().toLowerCase();
         if (seen.has(key)) continue;
         seen.add(key);
-        map.set(key, (map.get(key) || 0) + 1);
+        if (!map.has(key)) map.set(key, new Set());
+        map.get(key).add(family);
       }
     }
-    return map;
+    return new Map(Array.from(map, function ([key, families]) { return [key, families.size]; }));
+  }
+
+  function compositeNumber(el) {
+    if (!el || isOurNode(el) || el.childNodes.length > 6 || !el.children.length) return null;
+    // Only join small inline fragments. Never concatenate separate cards/cells.
+    const parts = [];
+    let visited = 0;
+    function read(node) {
+      if (++visited > 12) return false;
+      if (node.nodeType === 3) { parts.push(node.nodeValue); return true; }
+      if (node.nodeType !== 1 || !/^(SPAN|B|STRONG|EM|I|SMALL|SUP|SUB)$/.test(node.tagName) || !isVisible(node)) return false;
+      if (!/^(inline|inline-block|inline-flex)$/.test(getComputedStyle(node).display)) return false;
+      return Array.from(node.childNodes).every(read);
+    }
+    if (!Array.from(el.childNodes).every(read)) return null;
+    const text = parts.join("").replace(/\s+/g, " ").trim();
+    return parts.length >= 2 && parseLooseNumber(text) ? text : null;
   }
 
   function collectTexts() {
@@ -387,6 +416,7 @@
       }
     });
     let scanned = 0;
+    const composites = new Set();
     let node;
     while ((node = walker.nextNode()) && scanned < MAX_SCAN_NODES) {
       scanned++;
@@ -395,6 +425,14 @@
       const trimmed = node.nodeValue.replace(/\s+/g, " ").trim();
       if (!trimmed) continue;
       out.push({ el: el, node: node, trimmed: trimmed, loose: parseLooseNumber(trimmed) });
+      let parent = el;
+      for (let depth = 0; depth < 2 && parent && out.length < MAX_SCAN_NODES; depth++, parent = parent.parentElement) {
+        if (composites.has(parent)) continue;
+        composites.add(parent);
+        const text = compositeNumber(parent);
+        if (text && text !== trimmed) out.push({ el: parent, composite: true, trimmed: text, loose: parseLooseNumber(text) });
+      }
+      if (out.length >= MAX_SCAN_NODES) break;
     }
     return out;
   }
@@ -476,19 +514,21 @@
 
   function setFieldHits(recordId, hits) {
     state.fieldHits = state.fieldHits.filter(function (h) { return h.recordId !== recordId; });
-    const seen = new Set();
+    const seen = new Map();
     for (let i = 0; i < hits.length; i++) {
       const h = hits[i];
       if (!h.el) continue;
       const key = h.field.path + "|" + h.text;
-      if (seen.has(key + h.el)) continue;
-      seen.add(key + h.el);
+      if (!seen.has(h.el)) seen.set(h.el, new Set());
+      if (seen.get(h.el).has(key)) continue;
+      seen.get(h.el).add(key);
       state.fieldHits.push({
         el: h.el,
         recordId: recordId,
         path: h.field.path,
         text: h.text,
         node: h.node,
+        composite: h.composite,
         matchedText: h.matchedText,
         raw: h.field.text,
         numeric: h.field.kind === "number",
@@ -738,7 +778,7 @@
       const confidence = item && item.confidence != null ? item.confidence : 0.9;
       if (!el || !el.isConnected || isOurNode(el) || isTooLarge(el)) continue;
       if (confidence < 0.5) continue;
-      next.push({ el: el, reason: "data", confidence: confidence });
+      next.push({ el: el, reason: "data", confidence: confidence, evidence: item.evidence || confidence });
     }
     if (!next.length) return false;
     const timingOnly = m.containers.filter(function (c) { return c.reason === "timing"; });
@@ -758,11 +798,13 @@
     if (m.containers.some(function (c) { return c.reason === "data"; })) return;
     if (elementAlreadyDataMatched(el, record.id)) return;
     const fields = record._fields || [];
+    const owners = buildOwnerMap();
     let blob = "";
     try { blob = (el.innerText || "").slice(0, 600); } catch (_) { blob = ""; }
     let strong = false;
     for (let i = 0; i < fields.length; i++) {
-      if (fields[i].weight >= 0.7 && blob.indexOf(fields[i].text) !== -1) { strong = true; break; }
+      if (fields[i].weight >= 0.7 && (owners.get(fields[i].text.toLowerCase()) || 1) === 1 &&
+          textHasValue(blob, fields[i].text)) { strong = true; break; }
     }
     if (!strong) return;
     const block = walkUpToBlock(el);
@@ -789,10 +831,12 @@
     return ["男", "女", "未知", "其他", "是", "否", "有", "无", "居民身份证", "身份证", "户口本", "护照"].indexOf(s) !== -1;
   }
 
-  function formsOf(value) {
+  function formsOf(value, path) {
     if (typeof value === "number" && isFinite(value)) return numberForms(value);
     if (value == null || typeof value === "object") return [];
     const s = String(value).trim();
+    const numeric = numericString(s, path);
+    if (numeric !== null) return numberForms(numeric);
     return s ? [s] : [];
   }
 
@@ -818,8 +862,8 @@
     return { el: td, text: text, title: String(title || "").trim() };
   }
 
-  function matchHow(value, cell) {
-    const forms = formsOf(value);
+  function matchHow(value, cell, path) {
+    const forms = formsOf(value, path);
     const blobs = [];
     if (cell.text) blobs.push(cell.text);
     if (cell.title && cell.title !== cell.text) blobs.push(cell.title);
@@ -828,6 +872,8 @@
       for (let j = 0; j < forms.length; j++) {
         if (blob === forms[j]) return "exact";
       }
+      const numeric = typeof value === "number" ? value : numericString(String(value), path);
+      if (numeric !== null && numbersClose(numeric, parseLooseNumber(blob))) return "format";
       if (maskMatch(blob, value)) return "mask";
       const raw = String(value);
       const clipped = blob.replace(/[…\.]+$/g, "");
@@ -859,7 +905,7 @@
     const rows = scope.querySelectorAll("tbody tr");
     const out = [];
     for (let i = 0; i < rows.length; i++) {
-      if (rows[i].querySelector("td")) out.push(rows[i]);
+      if (rows[i].querySelector("td") && isVisible(rows[i])) out.push(rows[i]);
     }
     return out;
   }
@@ -869,6 +915,7 @@
     const els = document.querySelectorAll(".el-table, table");
     for (let i = 0; i < els.length; i++) {
       const el = els[i];
+      if (!isVisible(el)) continue;
       if (el.closest && el.closest(".el-table__fixed, .el-table__fixed-right")) continue;
       if (el.tagName === "TABLE" && el.closest && el.closest(".el-table")) continue;
       if (!mainTableRows(el).length) continue;
@@ -893,12 +940,12 @@
       for (let c = 0; c < infos.length; c++) {
         if (used.has(c)) continue;
         const named = infos[c].el.getAttribute && infos[c].el.getAttribute("data-k");
-        if (named === key && matchHow(value, infos[c])) { chosen = c; break; }
+        if (named === key && matchHow(value, infos[c], key)) { chosen = c; break; }
       }
       if (chosen < 0) {
         for (let c = 0; c < infos.length; c++) {
           if (used.has(c)) continue;
-          if (!matchHow(value, infos[c])) continue;
+          if (!matchHow(value, infos[c], key)) continue;
           chosen = c;
           break;
         }
@@ -1047,8 +1094,8 @@
     if (ct && !/json|text|javascript|xml|html/i.test(ct) && !/^\s*[{[]/.test(record.responseBody || "")) return;
     const fields = ensureFields(record);
     if (!fields.length) return;
-    const owners = scan ? scan.owners : buildOwnerMap();
-    const nodes = scan ? scan.nodes : collectTexts();
+    const owners = scan.owners;
+    const nodes = scan.nodes;
     if (!nodes.length) return;
 
     const hits = [];
@@ -1057,16 +1104,30 @@
       const ownersN = owners.get(String(field.text).trim().toLowerCase()) || 1;
       const penalty = ownersN > 1 ? 0.15 : 1;
       if (field.weight * penalty < 0.2) continue;
-      for (let n = 0; n < nodes.length; n++) {
-        const scored = scoreFieldNode(field, nodes[n], penalty);
-        if (!scored || scored.score < 0.2) continue;
+      // Cache unpenalized scores: ownership can change without any DOM change.
+      const cacheKey = field.kind + "|" + field.text;
+      if (!scan.hits.has(cacheKey)) {
+        const cached = fieldMatchCache.get(cacheKey);
+        const matches = cached ? cached.filter(function (hit) { return scan.liveNodes.has(hit.node); }) : [];
+        const changed = cached ? scan.changedNodes : nodes;
+        for (const node of changed) {
+          const scored = scoreFieldNode(field, node, 1);
+          if (scored && scored.score >= 0.2) matches.push({ node: node, scored: scored });
+        }
+        fieldMatchCache.set(cacheKey, matches);
+        scan.hits.set(cacheKey, matches);
+      }
+      for (const { node, scored } of scan.hits.get(cacheKey)) {
+        const score = scored.score * penalty;
+        if (score < 0.2) continue;
         hits.push({
           field: field,
-          el: nodes[n].el,
-          node: nodes[n].node,
-          text: scored.text || nodes[n].trimmed,
-          matchedText: nodes[n].trimmed,
-          score: scored.score,
+          el: node.el,
+          node: node.node,
+          composite: node.composite,
+          text: scored.text || node.trimmed,
+          matchedText: node.trimmed,
+          score: score,
           how: scored.how
         });
       }
@@ -1117,21 +1178,21 @@
       const el = pair[0];
       const list = pair[1];
       if (!el || isTooLarge(el) || isOurNode(el)) return;
-      const bestByPath = new Map();
+      const bestByValue = new Map();
       for (let i = 0; i < list.length; i++) {
         const h = list[i];
-        const prev = bestByPath.get(h.field.path) || 0;
-        if (h.score > prev) bestByPath.set(h.field.path, h.score);
+        const prev = bestByValue.get(h.field.text) || 0;
+        if (h.score > prev) bestByValue.set(h.field.text, h.score);
       }
       let total = 0;
       let best = 0;
-      bestByPath.forEach(function (s) { total += s; if (s > best) best = s; });
+      bestByValue.forEach(function (s) { total += s; if (s > best) best = s; });
       const formatted = list.some(function (h) { return h.how === "format" || h.how === "loose" || h.how === "date"; });
       const exactText = list.some(function (h) {
         return h.how === "exact" && h.field.kind === "string" && h.score >= 0.48 && h.field.text.length >= 3;
       });
       if (!(total >= 0.8 || best >= 0.75 || (formatted && best >= 0.55) || exactText)) return;
-      accepted.push({ el: el, confidence: Math.max(0.55, Math.min(0.97, best)), fields: list });
+      accepted.push({ el: el, confidence: Math.max(0.55, Math.min(0.97, best)), evidence: total, fields: list });
     });
     if (!accepted.length) return;
     const finalC = accepted.filter(function (a) {
@@ -1146,11 +1207,9 @@
         if (c.el === h.el || c.el.contains(h.el)) keptHits.push(h);
       });
     });
-    if (!scan) setDataMapping(record, finalC, values);
+    // Fields-only refresh must make the same ownership decision as a full scan.
+    setDataMapping(record, finalC, values);
     setFieldHits(record.id, keptHits);
-    if (!scan) {
-      try { reconcileTables(); } catch (_) {}
-    }
     } catch (err) {
       try {
         const host = document.querySelector(HOST_TAG);
@@ -1160,30 +1219,62 @@
   }
 
 
-  function clearMatchTimers(id) {
-    const timers = state.matchTimers.get(id);
-    if (timers) timers.forEach(function (t) { clearTimeout(t); });
-    state.matchTimers.delete(id);
-    state.matchUntil.delete(id);
+  function reconcileRequestRegions() {
+    const families = new Map();
+    state.records.forEach(function (record, index) {
+      const family = requestFamily(record);
+      if (!families.has(family)) families.set(family, []);
+      const m = state.mappings.get(record.id);
+      if (!m) return;
+      m.containers.forEach(function (container) {
+        families.get(family).push({ record: record, index: index, container: container });
+      });
+    });
+    families.forEach(function (claims) {
+      claims.sort(function (a, b) {
+        return (b.container.evidence || 0) - (a.container.evidence || 0) ||
+          (b.record.completedAt || 0) - (a.record.completedAt || 0) || b.index - a.index;
+      });
+      const winners = [];
+      claims.forEach(function (claim) {
+        if (!winners.some(function (winner) { return winner.record.id !== claim.record.id && overlaps(winner.container.el, claim.container.el); })) {
+          winners.push(claim);
+          return;
+        }
+        const m = state.mappings.get(claim.record.id);
+        m.containers = m.containers.filter(function (c) { return c !== claim.container; });
+        state.fieldHits = state.fieldHits.filter(function (h) {
+          return h.recordId !== claim.record.id || !claim.container.el.contains(h.el);
+        });
+      });
+    });
   }
 
-  function scheduleMatch(record) {
-    clearMatchTimers(record.id);
-    const until = (record.completedAt || Date.now()) + MATCH_WINDOW_MS;
-    state.matchUntil.set(record.id, until);
-    const delays = [0, 120, 350, 800, 1600, 3000];
-    const timers = delays.map(function (d) {
-      return setTimeout(function () {
-        try {
-          matchRecord(record);
-          if (state.annotateOn) renderOverlays();
-          refreshFieldDisplay();
-          if (isTop) renderPanelSoft();
-          updateDebug();
-        } catch (_) {}
-      }, d);
+  function rematchRecords(fieldsOnly = false) {
+    const previous = state.mappings;
+    state.mappings = new Map();
+    state.fieldHits = [];
+    const nodes = collectTexts().map(function (node) {
+      const old = matchedNodes.get(node.node || node.el);
+      return old && old.el === node.el && old.trimmed === node.trimmed ? old : node;
     });
-    state.matchTimers.set(record.id, timers);
+    const previousNodes = new Set(matchedNodes.values());
+    matchedNodes = new Map(nodes.map(function (node) { return [node.node || node.el, node]; }));
+    const scan = { owners: buildOwnerMap(), nodes: nodes, hits: new Map(),
+      liveNodes: new Set(nodes), changedNodes: nodes.filter(function (node) { return !previousNodes.has(node); }) };
+    for (const record of state.records) matchRecord(record, scan);
+    // Also discard skipped values (e.g. newly shared text), so re-enabling them
+    // cannot reuse scores from a snapshot they did not observe.
+    for (const key of fieldMatchCache.keys()) {
+      if (!scan.hits.has(key)) fieldMatchCache.delete(key);
+    }
+    reconcileTables();
+    reconcileRequestRegions();
+    if (fieldsOnly) state.mappings = previous;
+  }
+
+  function scheduleMatch() {
+    if (!mutTimer) mutTimer = setTimeout(flushMutations, 120);
   }
 
   /* -------------------- mutation observer (timing + rematch) -------------------- */
@@ -1197,18 +1288,9 @@
     mutTimer = null;
     try {
       const now = Date.now();
-      let needRematch = false;
-      state.matchUntil.forEach(function (until) {
-        if (until >= now) needRematch = true;
-      });
-      if (needRematch) {
-        for (let i = 0; i < state.records.length; i++) {
-          const r = state.records[i];
-          const until = state.matchUntil.get(r.id);
-          if (until && until >= now) matchRecord(r);
-        }
-        try { reconcileTables(); } catch (_) {}
-      }
+      // A DOM change can invalidate old regions or reveal a cached response long
+      // after capture. Share one bounded snapshot across all retained requests.
+      if (state.records.length) rematchRecords();
 
       const recent = state.records.filter(function (r) {
         return r.completedAt && now - r.completedAt <= TIMING_WINDOW_MS && !r.error;
@@ -1253,12 +1335,14 @@
         for (let i = 0; i < mutations.length; i++) {
           const m = mutations[i];
           if (m.target && isOurNode(m.target)) continue;
+          if (m.type === "childList" && [...m.addedNodes, ...m.removedNodes].every(isOurNode)) continue;
           pendingMuts.push(m);
         }
         if (pendingMuts.length > 400) pendingMuts = pendingMuts.slice(-200);
-        if (!mutTimer) mutTimer = setTimeout(flushMutations, 80);
+        if (pendingMuts.length) scheduleMatch();
       });
-      obs.observe(root, { childList: true, subtree: true, characterData: true });
+      obs.observe(root, { childList: true, subtree: true, characterData: true, attributes: true,
+        attributeFilter: ["hidden", "style", "class", "title"] });
     } catch (_) {}
   }
 
@@ -1757,6 +1841,7 @@
 
   function currentFieldValue(hit) {
     if (!hit.el.isConnected) return null;
+    if (hit.composite) return compositeNumber(hit.el) === hit.matchedText ? hit.text : null;
     if (hit.node) {
       const text = hit.node.nodeValue.replace(/\s+/g, " ").trim();
       return hit.node.parentElement === hit.el && text === hit.matchedText ? hit.text : null;
@@ -1899,8 +1984,9 @@
 
     if (activeColumn) {
       const match = activeColumn.anchor.isConnected && columnAt(activeColumn.anchor);
-      if (match) showColumn(activeColumn.anchor, match);
-      else closeColumn();
+      // Background rematching must not cancel a user's pending pointer leave.
+      if (match && !columnLeaveTimer) showColumn(activeColumn.anchor, match);
+      else if (!match) closeColumn();
     }
     scheduleColumns();
   }
@@ -3620,9 +3706,7 @@
 
     state.fieldHits = [];
     if (state.records.length) {
-      const scan = { owners: buildOwnerMap(), nodes: collectTexts() };
-      for (const record of state.records) matchRecord(record, scan);
-      try { reconcileTables(true); } catch (_) {}
+      rematchRecords(true);
     }
     refreshFieldDisplay();
     if (state.panelOpen) renderPanel(false);
@@ -3657,13 +3741,15 @@
     state.mappings.clear();
     state.selectedId = null;
     state.fieldHits = [];
+    fieldMatchCache.clear();
+    matchedNodes.clear();
     state.ctxOpenedAt = 0;
     hideCtx(true);
     closeFieldCard();
     refreshFieldDisplay();
-    state.matchTimers.forEach(function (timers) { timers.forEach(clearTimeout); });
-    state.matchTimers.clear();
-    state.matchUntil.clear();
+    clearTimeout(mutTimer);
+    mutTimer = null;
+    pendingMuts = [];
     if (state.annotateOn) renderOverlays();
     if (isTop) renderPanelSoft();
     try {

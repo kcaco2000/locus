@@ -12,8 +12,10 @@
 
   function matches(pred, gt, expect) {
     if (!pred || pred.path !== gt.path || !pred.el) return false;
+    if (gt.requestId && pred.requestId !== gt.requestId) return false;
     const gel = document.querySelector(gt.selector);
     if (!gel) return false;
+    if (gt.relation === "exact" && pred.el !== gel) return false;
     if (!(pred.el === gel || gel.contains(pred.el) || pred.el.contains(gel))) return false;
     if (pred.el.contains(gel) && foreign(pred.el, pred.path, expect)) return false;
     return true;
@@ -30,6 +32,7 @@
         let el = null;
         try { el = r.selector ? document.querySelector(r.selector) : null; } catch (_) { el = null; }
         preds.push({
+          requestId: d.id,
           path: d.path,
           selector: r.selector,
           confidence: r.confidence,
@@ -38,10 +41,16 @@
         });
       });
     });
-    const tp = preds.filter(function (p) { return expect.some(function (g) { return matches(p, g, expect); }); });
-    const fp = preds.filter(function (p) { return !expect.some(function (g) { return matches(p, g, expect); }); });
-    const hit = expect.filter(function (g) { return preds.some(function (p) { return matches(p, g, expect); }); });
-    const missed = expect.filter(function (g) { return !preds.some(function (p) { return matches(p, g, expect); }); });
+    // One prediction can claim one expected region. Duplicate annotations are FPs.
+    const claimed = new Set();
+    const tp = [], fp = [];
+    preds.forEach(function (p) {
+      const index = expect.findIndex(function (g, i) { return !claimed.has(i) && matches(p, g, expect); });
+      if (index < 0) fp.push(p);
+      else { claimed.add(index); tp.push(p); }
+    });
+    const hit = expect.filter(function (_, i) { return claimed.has(i); });
+    const missed = expect.filter(function (_, i) { return !claimed.has(i); });
     const precision = preds.length ? tp.length / preds.length : (expect.length ? 0 : 1);
     const recall = expect.length ? hit.length / expect.length : 1;
     return {

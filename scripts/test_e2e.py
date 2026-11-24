@@ -301,7 +301,9 @@ def exercise_field_display(context, page, check):
         popup_mode.select_option("card")
         wait_field_mode(page, "card")
     finally:
-        popup.close()
+        # Chrome can delay page close events. Request closure without waiting;
+        # the persistent context owns final browser cleanup.
+        popup.close(run_before_unload=True)
 
 
 EXAMPLE_URL = "https://skcados-test.iktapp.com/adosadminfront/apis/dashboard/config/overview"
@@ -374,7 +376,7 @@ def exercise_panel_resize(context, check) -> None:
         inside = rect["x"] >= 0 and rect["y"] >= 0 and rect["x"] + rect["width"] <= 640 and rect["y"] + rect["height"] <= 420
         check("panel_resize_viewport_bounds", inside, f"panel={rect}")
     finally:
-        page.close()
+        page.close(run_before_unload=True)
 
 
 def exercise_url_rules(context, check) -> None:
@@ -468,8 +470,8 @@ def exercise_url_rules(context, check) -> None:
     )
     row = demo.locator("locus-root .row").filter(has_text="/users?dept=lab&limit=3")
     check("rules_panel_list_truncated", row.count() >= 1, f"rows={row.count()}")
-    opt.close()
-    demo.close()
+    opt.close(run_before_unload=True)
+    demo.close(run_before_unload=True)
 
 
 def open_region_menu(page, selector):
@@ -553,7 +555,7 @@ def main() -> int:
         if not cond:
             results["ok"] = False
             results["failures"].append(f"{name}: {detail}")
-        print(("PASS" if cond else "FAIL"), name, detail)
+        print(("PASS" if cond else "FAIL"), name, detail, flush=True)
 
     server = start_server()
     try:
@@ -1263,6 +1265,8 @@ def main() -> int:
 
             exercise_url_rules(context, check)
             exercise_panel_resize(context, check)
+            from test_region_accuracy import exercise_region_accuracy
+            exercise_region_accuracy(context, check)
             context.close()
     finally:
         server.terminate()
