@@ -1435,6 +1435,7 @@
         for (let i = 0; i < mutations.length; i++) {
           const m = mutations[i];
           if (m.target && isOurNode(m.target)) continue;
+          if (m.type === "attributes" && m.attributeName === "style" && headerPads.has(m.target)) continue;
           if (m.type === "childList" && [...m.addedNodes, ...m.removedNodes].every(isOurNode)) continue;
           pendingMuts.push(m);
         }
@@ -1736,13 +1737,12 @@
 .ctx button:hover, .ctx button:focus { background: rgba(232,93,4,.18); outline: none; }
 .field-columns { position: absolute; inset: 0; overflow: hidden; pointer-events: none; z-index: 3; }
 .field-column-label {
-  position: absolute; z-index: 1; pointer-events: none;
-  padding: 1px 5px; border: 1px solid #f7b887; border-radius: 6px;
+  position: absolute; z-index: 1; pointer-events: auto; box-sizing: border-box;
+  height: 16px; padding: 0 4px; border: 1px solid #f7b887; border-radius: 4px;
   background: #fffaf6; color: #e85d04;
-  font: 700 12px/1.35 ui-monospace, monospace;
-  width: max-content; box-shadow: 0 2px 8px rgba(51,26,11,.12);
+  font: 700 11px/16px ui-monospace, monospace;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
-.field-column-label .seg { display: block; white-space: nowrap; }
 .field-column-label.active { border-color: #e85d04; background: #fff2e6; }
 .field-column-highlight {
   position: absolute; border-inline: 1px solid #f97316; background: rgba(249,115,22,.13);
@@ -1925,6 +1925,9 @@
   const displayHits = new Map();
   const columnViews = new Map();
   const rowHeaderViews = new Map();
+  const headerPads = new Map();
+  const LABEL_H = 16;
+  const LABEL_PAD = 20;
   let fieldHoverSignals = null;
   let columnSignals = null;
   let columnFrame = 0;
@@ -2015,12 +2018,24 @@
         }
       });
       const text = walker.nextNode();
-      if (text) {
-        const range = document.createRange();
-        range.selectNodeContents(text);
-        const rect = range.getBoundingClientRect();
-        if (rect.width > 0 || rect.height > 0) return rect;
-      }
+      if (!text) return header.getBoundingClientRect();
+      const range = document.createRange();
+      range.selectNodeContents(text);
+      const box = range.getBoundingClientRect();
+      if (!(box.width || box.height)) return header.getBoundingClientRect();
+      const parent = text.parentElement || header;
+      const style = getComputedStyle(parent);
+      const fontSize = parseFloat(style.fontSize) || 14;
+      let width = box.width;
+      try {
+        const canvas = headerTextRect.canvas || (headerTextRect.canvas = document.createElement("canvas"));
+        const ctx = canvas.getContext("2d");
+        ctx.font = style.font;
+        width = ctx.measureText(text.nodeValue.replace(/\s+/g, " ").trim()).width;
+      } catch (_) {}
+      const glyphHeight = Math.min(box.height, fontSize * 1.35);
+      const mid = (box.top + box.bottom) / 2;
+      return new DOMRect(box.left, mid - glyphHeight / 2, Math.min(box.width, width), glyphHeight);
     } catch (_) {}
     return header.getBoundingClientRect();
   }
@@ -2143,7 +2158,73 @@
       if (match && !columnLeaveTimer) showColumn(activeColumn.anchor, match);
       else if (!match) closeColumn();
     }
+    reserveHeaderRoom();
     scheduleColumns();
+  }
+
+  function leafName(path) {
+    return String(path || "").split(".").pop().replace(/\[\]/g, "");
+  }
+
+  function restoreHeaderPad(header) {
+    const saved = headerPads.get(header);
+    if (!saved) return;
+    headerPads.delete(header);
+    if (!header.isConnected) return;
+    header.style.height = saved.height;
+    header.style.minHeight = saved.minHeight;
+    header.style.paddingBottom = saved.paddingBottom;
+    header.style.boxSizing = saved.boxSizing;
+  }
+
+  function restoreHeaderPads(keep) {
+    for (const header of [...headerPads.keys()]) {
+      if (keep && keep.has(header)) continue;
+      restoreHeaderPad(header);
+    }
+  }
+
+  function ensureHeaderPad(header) {
+    if (!header || !header.isConnected || headerPads.has(header)) return;
+    const computed = getComputedStyle(header);
+    const currentPad = parseFloat(computed.paddingBottom) || 0;
+    const currentHeight = header.getBoundingClientRect().height;
+    headerPads.set(header, {
+      height: header.style.height,
+      minHeight: header.style.minHeight,
+      paddingBottom: header.style.paddingBottom,
+      boxSizing: header.style.boxSizing
+    });
+    header.style.boxSizing = "border-box";
+    header.style.height = "auto";
+    header.style.paddingBottom = (currentPad + LABEL_PAD) + "px";
+    header.style.minHeight = (currentHeight + LABEL_PAD) + "px";
+  }
+
+  function labelFitsBeside(header, path) {
+    const text = headerTextRect(header);
+    const cell = header.getBoundingClientRect();
+    const room = cell.right - 4 - (text.right + 6);
+    const needed = Math.min(cell.width - 8, leafName(path).length * 6.8 + 10);
+    return room >= Math.max(28, Math.min(needed, 72));
+  }
+
+  function reserveHeaderRoom() {
+    const keep = new Set();
+    for (const view of new Set(columnViews.values())) {
+      for (const header of view.heads.keys()) {
+        ensureHeaderPad(header);
+        keep.add(header);
+      }
+    }
+    for (const view of rowHeaderViews.values()) {
+      for (const [header, column] of view.headers) {
+        if (labelFitsBeside(header, column.path)) continue;
+        ensureHeaderPad(header);
+        keep.add(header);
+      }
+    }
+    restoreHeaderPads(keep);
   }
 
   function intersectRects(a, b) {
@@ -2188,33 +2269,76 @@
     return new DOMRect(left, clip.top, Math.max(0, right - left), clip.height);
   }
 
-  function fieldLabelHtml(path) {
-    const parts = String(path).split(".");
-    return parts.map(function (part, index) {
-      return '<span class="seg">' + esc(part + (index < parts.length - 1 ? "." : "")) + "</span>";
-    }).join("");
+  function sourceHeaderVisible(path, cloneHeader) {
+    for (const view of new Set(columnViews.values())) {
+      if (!view.fixedPanels || !view.fixedPanels.length) continue;
+      for (const [header, column] of view.heads) {
+        if (header === cloneHeader || column.path !== path) continue;
+        if (!headerCovered(header, view.fixedPanels)) return true;
+      }
+    }
+    return false;
   }
 
-  function appendFieldLabel(fragment, header, path, selected) {
-    const textRect = headerTextRect(header);
+  function headerCovered(header, fixedPanels) {
+    const rect = header.getBoundingClientRect();
+    const x = rect.left + rect.width / 2;
+    const y = rect.top + Math.min(10, rect.height / 3);
+    const target = fieldPageElementAt(x, y);
+    if (!target || !header.contains(target)) return true;
+    for (let i = 0; i < fixedPanels.length; i++) {
+      const panel = fixedPanels[i].getBoundingClientRect();
+      if (x >= panel.left && x <= panel.right && y >= panel.top && y <= panel.bottom) return true;
+    }
+    return false;
+  }
+
+  function appendFieldLabel(fragment, header, path, selected, place) {
+    const text = headerTextRect(header);
+    const cell = header.getBoundingClientRect();
+    const table = place.table ? place.table.getBoundingClientRect() : null;
+    const leaf = leafName(path);
+    let left = text.left;
+    let top = cell.bottom - LABEL_H - 2;
+    let width = Math.max(12, cell.right - 2 - left);
+    if (place.beside) {
+      const room = cell.right - 4 - (text.right + 6);
+      width = Math.max(12, Math.min(room, leaf.length * 6.8 + 10));
+      left = text.right + 6;
+      top = text.top + Math.max(0, (text.height - LABEL_H) / 2);
+    } else {
+      left = Math.max(cell.left + 2, Math.min(text.left, cell.right - 16));
+      width = Math.max(12, cell.right - 2 - left);
+      top = Math.max(text.bottom + 1, cell.bottom - LABEL_H - 2);
+    }
+    if (table) {
+      if (left < table.left + 1) left = table.left + 1;
+      if (left + width > table.right - 1) width = Math.max(12, table.right - 1 - left);
+      if (top < table.top) top = table.top;
+      if (top + LABEL_H > table.bottom - 1) top = Math.max(table.top, table.bottom - LABEL_H - 1);
+    }
+    if (left < cell.left + 1) left = cell.left + 1;
+    if (left + width > cell.right - 1) width = Math.max(8, cell.right - 1 - left);
+    const box = new DOMRect(left, top, width, LABEL_H);
+    if (place.placed) {
+      for (let i = 0; i < place.placed.length; i++) {
+        const prev = place.placed[i];
+        const overlapW = Math.min(box.right, prev.right) - Math.max(box.left, prev.left);
+        const overlapH = Math.min(box.bottom, prev.bottom) - Math.max(box.top, prev.top);
+        if (overlapW > 1 && overlapH > 1) return null;
+      }
+      place.placed.push(box);
+    }
     const label = document.createElement("span");
     label.className = "field-column-label" + (selected ? " active" : "");
     label.dataset.path = path;
-    label.innerHTML = fieldLabelHtml(path);
-    label.style.left = textRect.left + "px";
-    label.style.top = (textRect.bottom + 2) + "px";
+    label.textContent = leaf;
+    label.title = path;
+    label._header = header;
+    label.style.left = left + "px";
+    label.style.top = top + "px";
+    label.style.width = width + "px";
     fragment.append(label);
-  }
-
-  function clampFieldLabels(layer, viewport) {
-    const labels = layer.querySelectorAll(".field-column-label");
-    for (let i = 0; i < labels.length; i++) {
-      const rect = labels[i].getBoundingClientRect();
-      let left = rect.left;
-      if (rect.right > viewport.right - 8) left -= rect.right - (viewport.right - 8);
-      if (left < 8) left = 8;
-      if (left !== rect.left) labels[i].style.left = left + "px";
-    }
   }
 
   function appendColumnHighlight(fragment, rect, part) {
@@ -2229,6 +2353,7 @@
     const viewport = viewportRect();
     const layer = shadow().querySelector(".field-columns");
     const fragment = document.createDocumentFragment();
+    const placed = [];
     const selectedColumn = activeColumn?.column;
     for (const view of new Set(columnViews.values())) {
       if (!view.root.isConnected || !rectsIntersect(view.root.getBoundingClientRect(), viewport)) continue;
@@ -2255,24 +2380,27 @@
         if (!clips.has(row)) clips.set(row, columnClip(view, header, viewport));
         const rect = intersectRects(header.getBoundingClientRect(), clips.get(row));
         if (rect.width < 16 || rect.height < 13) continue;
-        const target = fieldPageElementAt(rect.left + rect.width / 2, rect.top + Math.min(rect.height / 2, 12));
-        if (!header.contains(target)) continue;
+        if (headerCovered(header, view.fixedPanels)) continue;
+        if (!view.fixedPanels.length && sourceHeaderVisible(column.path, header)) continue;
         const selected = selectedColumn === column;
         if (selected) appendColumnHighlight(fragment, rect, "header");
-        appendFieldLabel(fragment, header, column.path, selected);
+        appendFieldLabel(fragment, header, column.path, selected, { beside: false, table: view.root, placed: placed });
       }
     }
     for (const view of rowHeaderViews.values()) {
       if (!view.root.isConnected || !rectsIntersect(view.root.getBoundingClientRect(), viewport)) continue;
       for (const [header, column] of view.headers) {
-        if (!header.isConnected) continue;
+        if (!header.isConnected || headerCovered(header, [])) continue;
         const text = headerTextRect(header);
         if (text.width < 2 || text.height < 2) continue;
-        appendFieldLabel(fragment, header, column.path, selectedColumn === column);
+        appendFieldLabel(fragment, header, column.path, selectedColumn === column, {
+          beside: labelFitsBeside(header, column.path),
+          table: view.root,
+          placed: placed
+        });
       }
     }
     layer.replaceChildren(fragment);
-    clampFieldLabels(layer, viewport);
 
     if (!activeColumn) return;
     const { status, root } = activeColumn;
@@ -2303,6 +2431,7 @@
       columnFrame = 0;
       columnViews.clear();
       rowHeaderViews.clear();
+      restoreHeaderPads(null);
       shadow().querySelector(".field-columns").replaceChildren();
       return;
     }
@@ -2581,6 +2710,12 @@
       }
       if (pathHasClass(e, "field-column-status")) {
         keepColumnOpen();
+        return;
+      }
+      const fieldLabel = eventFieldLabel(e);
+      if (fieldLabel && fieldLabel._header) {
+        scheduleFieldCardClose();
+        showColumn(fieldLabel._header);
         return;
       }
       const box = state.annotateOn && boxFromEvent(e);
@@ -3680,6 +3815,15 @@
     if (e.target && e.target.closest) {
       const box = e.target.closest(".box");
       if (box) return box;
+    }
+    return null;
+  }
+
+  function eventFieldLabel(e) {
+    const path = e.composedPath ? e.composedPath() : [];
+    for (let i = 0; i < path.length; i++) {
+      const node = path[i];
+      if (node && node.classList && node.classList.contains("field-column-label")) return node;
     }
     return null;
   }
