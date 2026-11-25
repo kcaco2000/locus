@@ -25,4 +25,4 @@ Locus 是一个 Chrome Manifest V3 扩展，用于捕获当前页面的 `fetch` 
 - 两个 Python 浏览器脚本需要本机已安装 Google Chrome，并在所用 Python 环境中安装 `playwright`。端到端脚本还需要 Node.js。脚本会自行启动演示服务，共用默认端口 `8765` 和临时 Chrome 配置目录，应分别运行。
 - 修改区域匹配时，检查演示页和评测页的精确率与召回率。两页的预期区域在 `window.__locusExpect` 中，由 `test/score.js` 评分。
 - 修改地址截断时，用 URL 规则单测覆盖规则行为，再验证设置页预览和实际复制结果。详情面板与右键菜单共用参数和响应格式化逻辑，修改时检查两个入口。cURL 使用完整 URL。
-- 端到端测试会访问 JSONPlaceholder，并更新 `screenshots/` 下已跟踪的截图和 JSON 报告。运行后检查这些文件的差异，只保留与本次改动相关的更新。
+- 端到端测试会访问 JSONPlaceholder，并把截图和 JSON 报告写到本地 `screenshots/`。这个目录只留在本机，不进入 git。不要 `git add`、提交或推送 `screenshots/` 里的任何文件。需要给人看的截图复制到 Cursor artifacts（`/opt/cursor/artifacts`），并在 PR 描述里用 artifact 链接，不要把截图文件放进仓库。
