@@ -119,14 +119,15 @@ def set_field_mode(page, mode):
     already_open = panel.is_visible()
     if not already_open:
         page.evaluate("() => window.postMessage({type:'__LOCUS_CMD_V1__', cmd:'set-panel', payload:true}, '*')")
-    selector = panel.locator("[data-role=field-mode]")
-    selector.wait_for()
-    if selector.input_value() != mode:
-        selector.click()
-        selector.locator(f"option[value={mode}]").click()
+    root = panel.locator("[data-role=field-mode]")
+    root.wait_for()
+    if root.get_attribute("data-value") != mode:
+        root.locator(".field-mode-trigger").click()
+        root.locator(f"[data-role=field-option][data-value='{mode}']").click()
     wait_field_mode(page, mode)
     if not already_open:
         panel.locator("[data-act=close]").click()
+        panel.wait_for(state="hidden")
 
 
 def wait_field_mode(page, mode):
@@ -243,7 +244,7 @@ def exercise_field_display(context, page, check):
         popup_mode = popup.locator("#field-mode")
         popup.wait_for_function("() => !document.querySelector('#field-mode').disabled")
         check("field_mode_popup_default", popup_mode.input_value() == "card", popup_mode.input_value())
-        check("field_mode_popup_version", popup.locator("#version").inner_text() == "版本 1.10.0", "")
+        check("field_mode_popup_version", popup.locator("#version").inner_text() == "版本 1.11.0", "")
 
         popup_mode.select_option("off")
         wait_field_mode(page, "off")
@@ -617,6 +618,20 @@ def run_url_rule_unit_tests() -> None:
     proc = subprocess.run(["node", str(ROOT / "scripts" / "test_url_rules.js")], text=True)
     if proc.returncode != 0:
         raise RuntimeError("url rule unit tests failed")
+    duration = subprocess.run(["node", str(ROOT / "scripts" / "test_duration.js")], text=True)
+    if duration.returncode != 0:
+        raise RuntimeError("duration unit tests failed")
+
+
+def format_duration(ms) -> str:
+    proc = subprocess.run(
+        ["node", "-e", "process.stdout.write(require('./locus/src/duration.js').format(process.argv[1]))", str(ms)],
+        cwd=ROOT,
+        text=True,
+        capture_output=True,
+        check=True,
+    )
+    return proc.stdout
 
 
 def wait_preview(opt, text: str) -> None:
@@ -879,6 +894,174 @@ def main() -> int:
             check("service_worker_present", any("background.js" in (sw.url or "") for sw in sws) or len(sws) > 0, f"workers={[sw.url for sw in sws]}")
 
             host = wait_host(page)
+            check("field_mode_default_off", host.get_attribute("data-locus-field-mode") == "off", host.get_attribute("data-locus-field-mode") or "")
+            stat_value = page.locator("#stats .value", has_text="48,291").first
+            move_to_center(page, stat_value)
+            page.wait_for_timeout(400)
+            check("field_mode_default_hides_cards", page.locator("locus-root .field-card").count() == 0, "")
+            page.mouse.move(24, 24)
+
+            popup = context.new_page()
+            popup.goto(f"chrome-extension://{context._ra_extension_id}/popup/popup.html")
+            popup.wait_for_function("() => !document.querySelector('#field-mode').disabled")
+            check("field_mode_popup_default_off", popup.locator("#field-mode").input_value() == "off", popup.locator("#field-mode").input_value())
+            reload_box = popup.evaluate(
+                """() => {
+                  const btn = document.getElementById('reload');
+                  const ver = document.getElementById('version');
+                  const b = btn.getBoundingClientRect();
+                  const v = ver.getBoundingClientRect();
+                  const style = getComputedStyle(btn);
+                  let focusRing = '';
+                  for (const sheet of document.styleSheets) {
+                    for (const rule of sheet.cssRules) {
+                      if (rule.selectorText === '.reload:focus-visible' && rule.style.outline) focusRing = rule.style.outline;
+                    }
+                  }
+                  return {
+                    w: b.width, h: b.height, radius: style.borderTopLeftRadius,
+                    border: style.borderTopWidth, borderStyle: style.borderTopStyle,
+                    leftOfVersion: b.right <= v.left + 0.5,
+                    centered: Math.abs((b.top + b.height / 2) - (v.top + v.height / 2)) <= 1,
+                    title: btn.getAttribute('title'),
+                    label: btn.getAttribute('aria-label'),
+                    svg: btn.querySelector('svg')?.getBoundingClientRect().width || 0,
+                    focusRing
+                  };
+                }"""
+            )
+            check(
+                "popup_reload_layout",
+                abs(reload_box["w"] - 28) <= 0.5 and abs(reload_box["h"] - 28) <= 0.5
+                and reload_box["radius"] == "7px" and abs(float(reload_box["border"].replace("px", "")) - 1) <= 0.2
+                and reload_box["borderStyle"] == "solid"
+                and reload_box["leftOfVersion"] and reload_box["centered"]
+                and reload_box["title"] == "重新加载插件" and reload_box["label"] == "重新加载插件"
+                and abs(reload_box["svg"] - 14) <= 0.5 and "2px" in reload_box["focusRing"],
+                str(reload_box),
+            )
+            popup.locator("body").screenshot(path="/opt/cursor/artifacts/popup-footer.png")
+            popup.locator("#reload").hover()
+            popup.locator("#reload .tip").wait_for(state="visible")
+            hover_color = popup.evaluate("() => getComputedStyle(document.getElementById('reload')).color")
+            check(
+                "popup_reload_tooltip",
+                popup.locator("#reload .tip").inner_text() == "重新加载插件" and hover_color == "rgb(232, 98, 12)",
+                hover_color,
+            )
+            cdp = popup.context.new_cdp_session(popup)
+            cdp.send("DOM.enable")
+            cdp.send("CSS.enable")
+            root_id = cdp.send("DOM.getDocument")["root"]["nodeId"]
+            reload_id = cdp.send("DOM.querySelector", {"nodeId": root_id, "selector": "#reload"})["nodeId"]
+            cdp.send("CSS.forcePseudoState", {"nodeId": reload_id, "forcedPseudoClasses": ["hover"]})
+            popup.locator("body").screenshot(path="/opt/cursor/artifacts/popup-reload-tooltip.png")
+            cdp.send("CSS.forcePseudoState", {"nodeId": reload_id, "forcedPseudoClasses": []})
+            stubbed = popup.evaluate(
+                """() => {
+                  window.__reloadCalls = 0;
+                  try {
+                    chrome.runtime.reload = () => { window.__reloadCalls += 1; };
+                  } catch (err) {
+                    return 'stub-failed:' + err;
+                  }
+                  return 'ok';
+                }"""
+            )
+            check("popup_reload_stubbed", stubbed == "ok", stubbed)
+            if stubbed == "ok":
+                popup.locator("#reload").click()
+                popup.wait_for_function("() => window.__reloadCalls === 1")
+                check("popup_reload_calls_runtime", popup.evaluate("() => window.__reloadCalls") == 1, "")
+            popup.close()
+
+            page.evaluate("() => window.postMessage({type:'__LOCUS_CMD_V1__', cmd:'set-panel', payload:true}, '*')")
+            page.locator("locus-root .toolrow").wait_for()
+            toolbar_metrics = page.evaluate(
+                """() => {
+                  const root = document.querySelector('locus-root').shadowRoot;
+                  const tool = root.querySelector('.toolrow');
+                  const trigger = tool.querySelector('.field-mode-trigger');
+                  const icon = tool.querySelector('.icon-btn');
+                  const tab = tool.querySelector('.tabs button');
+                  const tr = trigger.getBoundingClientRect();
+                  const ir = icon.getBoundingClientRect();
+                  const tabStyle = getComputedStyle(tab);
+                  const triggerStyle = getComputedStyle(trigger);
+                  return {
+                    triggerH: tr.height,
+                    iconH: ir.height,
+                    baseline: Math.abs((tr.top + tr.height / 2) - (ir.top + ir.height / 2)),
+                    triggerFont: triggerStyle.fontSize,
+                    tabFont: tabStyle.fontSize,
+                    triggerRadius: triggerStyle.borderRadius,
+                    iconRadius: getComputedStyle(icon).borderRadius,
+                    chevron: !!trigger.querySelector('svg.chevron'),
+                    label: trigger.querySelector('.field-mode-k')?.textContent || '',
+                    nativeSelect: !!tool.querySelector('select'),
+                    value: root.querySelector('[data-role=field-mode]')?.dataset.value || ''
+                  };
+                }"""
+            )
+            check(
+                "field_mode_toolbar_aligned",
+                toolbar_metrics["triggerH"] == toolbar_metrics["iconH"]
+                and toolbar_metrics["baseline"] <= 1
+                and toolbar_metrics["triggerFont"] == toolbar_metrics["tabFont"] == "12px"
+                and toolbar_metrics["triggerRadius"] == toolbar_metrics["iconRadius"]
+                and toolbar_metrics["chevron"] and toolbar_metrics["label"] == "字段显示"
+                and not toolbar_metrics["nativeSelect"] and toolbar_metrics["value"] == "off",
+                str(toolbar_metrics),
+            )
+            page.mouse.move(24, 24)
+            page.wait_for_timeout(200)
+            tool_box = page.locator("locus-root .toolrow").bounding_box()
+            page.screenshot(
+                path="/opt/cursor/artifacts/toolbar-field-mode.png",
+                clip={
+                    "x": max(0, tool_box["x"] - 8),
+                    "y": max(0, tool_box["y"] - 8),
+                    "width": tool_box["width"] + 16,
+                    "height": tool_box["height"] + 16,
+                },
+            )
+            trigger = page.locator("locus-root .field-mode-trigger")
+            trigger.focus()
+            trigger.press("ArrowDown")
+            menu = page.locator("locus-root .field-mode-menu")
+            menu.wait_for(state="visible")
+            menu_style = page.evaluate(
+                """() => {
+                  const menu = document.querySelector('locus-root').shadowRoot.querySelector('.field-mode-menu');
+                  const style = getComputedStyle(menu);
+                  return { bg: style.backgroundColor, color: style.color, native: !!menu.querySelector('select, option') };
+                }"""
+            )
+            check(
+                "field_mode_menu_dark",
+                menu_style["bg"] == "rgb(20, 22, 28)" and not menu_style["native"],
+                str(menu_style),
+            )
+            open_box = page.locator("locus-root .toolrow").bounding_box()
+            menu_box = menu.bounding_box()
+            page.screenshot(
+                path="/opt/cursor/artifacts/toolbar-field-mode-menu.png",
+                clip={
+                    "x": max(0, open_box["x"] - 8),
+                    "y": max(0, open_box["y"] - 8),
+                    "width": max(open_box["width"], menu_box["x"] + menu_box["width"] - open_box["x"]) + 16,
+                    "height": menu_box["y"] + menu_box["height"] - open_box["y"] + 24,
+                },
+            )
+            page.locator("locus-root [data-role=field-option][data-value=card]").click()
+            wait_field_mode(page, "card")
+            check("field_mode_toolbar_sets_card", page.locator("locus-root [data-role=field-mode]").get_attribute("data-value") == "card", "")
+            page.locator("locus-root .field-mode-trigger").click()
+            page.locator("locus-root [data-role=field-option][data-value=off]").click()
+            wait_field_mode(page, "off")
+            page.evaluate("() => window.postMessage({type:'__LOCUS_CMD_V1__', cmd:'set-panel', payload:false}, '*')")
+            page.locator("locus-root .panel").wait_for(state="hidden")
+
             info = host_debug(page)
             print("initial debug:", json.dumps(info, ensure_ascii=False)[:2000])
             check("captured_at_least_3", info["count"] >= 3, f"count={info['count']} debug={info['debug']}")
@@ -1357,6 +1540,115 @@ def main() -> int:
                   return r > 0.34 && r < 0.46;
                 }""",
                 timeout=3000,
+            )
+            page.locator("locus-root").locator('button[data-dur="0"]').click()
+            page.wait_for_function(
+                """() => document.querySelector('locus-root')?.getAttribute('data-locus-min-ms') === '0'""",
+                timeout=4000,
+            )
+            page.evaluate(
+                """async () => {
+                  await Promise.all([
+                    fetch('/api/slow?ms=850'),
+                    fetch('/api/slow?ms=1250'),
+                    fetch('/api/slow?ms=3000')
+                  ]);
+                }"""
+            )
+            page.wait_for_function(
+                """() => {
+                  const text = document.querySelector('locus-root')?.shadowRoot?.querySelector('[data-role=list]')?.innerText || '';
+                  return text.includes('ms=850') && text.includes('ms=1250') && text.includes('ms=3000');
+                }""",
+                timeout=8000,
+            )
+
+            def duration_cells():
+                return page.evaluate(
+                    """() => [...document.querySelector('locus-root').shadowRoot.querySelectorAll('[data-role=list] .row')].map((row) => {
+                      const dur = row.querySelector('.dur');
+                      return {
+                        url: row.querySelector('.url')?.textContent || '',
+                        text: dur?.textContent || '',
+                        ms: dur?.dataset.ms || ''
+                      };
+                    })"""
+                )
+
+            cells = duration_cells()
+            sample = [c for c in cells if "ms=850" in c["url"] or "ms=1250" in c["url"] or "ms=3000" in c["url"]]
+            formatted_ok = len(sample) == 3 and all(c["text"] == format_duration(c["ms"]) for c in sample)
+            check("duration_list_uses_formatter", formatted_ok, str(sample))
+            long_cell = next(c for c in sample if "ms=3000" in c["url"])
+            short_cell = next(c for c in sample if "ms=850" in c["url"])
+            check(
+                "duration_list_seconds_and_ms",
+                long_cell["text"].endswith("s") and not long_cell["text"].endswith("ms") and float(long_cell["ms"]) >= 1000
+                and short_cell["text"].endswith("ms") and float(short_cell["ms"]) < 1000,
+                str(sample),
+            )
+
+            page.locator("locus-root").locator('button[data-view="stats"]').click()
+            page.wait_for_function(
+                """() => {
+                  const row = [...document.querySelector('locus-root').shadowRoot.querySelectorAll('.srow')]
+                    .find((node) => (node.querySelector('.ep')?.textContent || '').endsWith('/api/slow'));
+                  return !!row?.querySelector('.timing');
+                }""",
+                timeout=4000,
+            )
+            timing = page.evaluate(
+                """() => {
+                  const row = [...document.querySelector('locus-root').shadowRoot.querySelectorAll('.srow')]
+                    .find((node) => (node.querySelector('.ep')?.textContent || '').endsWith('/api/slow'));
+                  const cell = row.querySelector('.timing');
+                  return { text: cell.textContent, avg: cell.dataset.avg, max: cell.dataset.max, total: cell.dataset.total };
+                }"""
+            )
+            stats_text = format_duration(timing["avg"]) + " / " + format_duration(timing["max"])
+            check(
+                "duration_stats_uses_formatter",
+                timing["text"] == stats_text
+                and float(timing["max"]) >= 1000
+                and abs(float(timing["total"]) - (float(timing["avg"]) * 3)) < 0.2,
+                str(timing),
+            )
+            page.locator("locus-root").locator('button[data-view="list"]').click()
+            page.locator("locus-root").locator('button[data-dur="1000"]').click()
+            page.wait_for_function(
+                """() => document.querySelector('locus-root')?.getAttribute('data-locus-min-ms') === '1000'""",
+                timeout=4000,
+            )
+            filtered = duration_cells()
+            visible_ms = [float(c["ms"]) for c in filtered if c["ms"] != ""]
+            check(
+                "duration_filter_keeps_raw_ms",
+                visible_ms and min(visible_ms) > 1000 and any("ms=3000" in c["url"] for c in filtered)
+                and not any("ms=850" in c["url"] for c in filtered)
+                and page.locator("locus-root [data-role=duration]").input_value() == "1000",
+                str(filtered),
+            )
+            preset_labels = page.locator("locus-root .presets button").all_inner_texts()
+            check(
+                "duration_preset_order",
+                preset_labels == ["不限", ">200ms", ">500ms", ">1s", ">2s", ">3s"],
+                str(preset_labels),
+            )
+            page.locator("locus-root").locator('button[data-dur="2000"]').click()
+            page.wait_for_function(
+                """() => document.querySelector('locus-root')?.getAttribute('data-locus-min-ms') === '2000'""",
+                timeout=4000,
+            )
+            over_two = duration_cells()
+            over_two_ms = [float(c["ms"]) for c in over_two if c["ms"] != ""]
+            check(
+                "duration_filter_over_2s",
+                over_two_ms and min(over_two_ms) > 2000
+                and any("ms=3000" in c["url"] for c in over_two)
+                and not any("ms=1250" in c["url"] or "ms=850" in c["url"] for c in over_two)
+                and page.locator("locus-root [data-role=duration]").input_value() == "2000"
+                and page.locator("locus-root button[data-dur='2000']").inner_text() == ">2s",
+                str(over_two),
             )
             page.locator("locus-root").locator('button[data-dur="0"]').click()
             page.wait_for_function(

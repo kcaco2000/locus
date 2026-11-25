@@ -64,6 +64,10 @@
     chrome.runtime.openOptionsPage();
   });
 
+  document.getElementById("reload").addEventListener("click", () => {
+    chrome.runtime.reload();
+  });
+
   function disable(on) {
     annotate.disabled = panel.disabled = clearBtn.disabled = on;
   }
