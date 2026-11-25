@@ -79,7 +79,7 @@ python3 scripts/test_e2e.py
 
 单独验证区域匹配边界场景可运行 `python3 scripts/test_region_accuracy.py`。它覆盖旧标注清理、重复请求归属、独立查询区域、数字精度与标识符保护、拆分单位、延迟渲染和可见性变化；这些检查也包含在完整端到端测试中。新场景按具体请求 ID 和准确的区域元素评分，重复标注计为误标。
 
-脚本会启动演示服务、用 DevTools 协议把 `locus/` 作为未打包扩展加载，打开演示页，检查捕获与区域对应，验证右键菜单复制出的地址、参数、响应正文和字段路径，检查单击标注区域不会打开列表、双击才会打开，并检查字段卡片、列头文字下方的字段路径、分组表头、纵向键值表、整列高亮、底部状态栏、模式同步与缓存重扫，再在评测页上检查精确率 / 召回率。地址截断会先跑 `node scripts/test_url_rules.js`，再在设置页里用 `https://skcados-test.iktapp.com/adosadminfront/apis/dashboard/config/overview` 检查前缀、标记、正则、未命中和查询参数，然后在演示页上确认复制出的是截断地址、完整地址仍可复制。单独重算区域指标可以用 `python3 scripts/eval_regions.py`。截图会写到 `screenshots/`（含 `column-header.png`、`column-header-vertical.png`、`region-dblclick.png`、`context-menu.png`、`number-fields.png` 和 `url-rules.png`）。对比数字在 `screenshots/eval-report.json`。
+脚本会启动演示服务、用 DevTools 协议把 `locus/` 作为未打包扩展加载，打开演示页，检查捕获与区域对应，验证右键菜单复制出的地址、参数、响应正文和字段路径，检查单击标注区域不会打开列表、双击才会打开，并检查字段卡片、列头文字下方的字段路径、分组表头、纵向键值表、整列高亮、底部状态栏、模式同步与缓存重扫，再在评测页上检查精确率 / 召回率。地址截断会先跑 `node scripts/test_url_rules.js`，再在设置页里用 `https://skcados-test.iktapp.com/adosadminfront/apis/dashboard/config/overview` 检查前缀、标记、正则、未命中和查询参数，然后在演示页上确认复制出的是截断地址、完整地址仍可复制。单独重算区域指标可以用 `python3 scripts/eval_regions.py`。截图和对比数字只写在本机的 `screenshots/`（例如 `column-header.png`、`column-header-vertical.png`、`region-dblclick.png`、`context-menu.png`、`number-fields.png`、`url-rules.png` 和 `eval-report.json`），该目录不纳入版本库。
 
 说明：从 Chrome 137 起，正式版 Google Chrome 会忽略 `--load-extension`。脚本改用 DevTools 协议的 `Extensions.loadUnpacked`（需 `--enable-unsafe-extension-debugging`）加载未打包扩展。若使用 Chrome for Testing 或未品牌化的 Chromium，仍可用 `--load-extension`。
 
@@ -107,5 +107,5 @@ locus/                 # 用「加载已解压的扩展程序」选择这一层
 test/                  # 演示页、评测页、本地 API、score.js
 scripts/test_e2e.py    # Playwright 端到端验证
 scripts/eval_regions.py # 只重算演示页和评测页的精确率 / 召回率
-screenshots/           # 运行测试后生成的界面截图和 eval-report.json
+screenshots/           # 本地测试输出（已 gitignore）：界面截图和 eval-report.json
 ```
