@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Locus",
   "short_name": "Locus",
-  "version": "1.8.0",
+  "version": "1.9.0",
   "description": "Locus：捕获页面 fetch / XHR 接口调用，自动标注页面区域与请求的对应关系。",
   "icons": {
     "16": "icons/icon16.png",

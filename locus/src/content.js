@@ -1742,6 +1742,7 @@
   background: #fffaf6; color: #e85d04;
   font: 700 11px/16px ui-monospace, monospace;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  user-select: none;
 }
 .field-column-label.active { border-color: #e85d04; background: #fff2e6; }
 .field-column-highlight {
@@ -2654,6 +2655,13 @@
     });
   }
 
+  function copyColumnLabelPath(path) {
+    if (!path) return;
+    writeFieldPath(path).then(function (copied) {
+      toast(copied ? "已复制字段路径" : "复制失败");
+    });
+  }
+
   async function writeFieldPath(path) {
     try {
       await navigator.clipboard.writeText(path);
@@ -2872,7 +2880,12 @@
       showTooltip(hit.id, e.clientX, e.clientY);
     }, true);
     document.addEventListener("mousedown", function (e) {
-      if (e.button !== 0 || e.detail < 2 || locusUiEvent(e)) return;
+      if (e.button !== 0) return;
+      if (eventFieldLabel(e)) {
+        if (e.detail >= 2) e.preventDefault();
+        return;
+      }
+      if (e.detail < 2 || locusUiEvent(e)) return;
       if (!overlayHitAt(e.clientX, e.clientY)) return;
       const el = e.target && e.target.nodeType === 1 ? e.target : e.target && e.target.parentElement;
       if (!el || !el.style) return;
@@ -2881,6 +2894,15 @@
       requestAnimationFrame(function () { el.style.userSelect = previous; });
     }, true);
     document.addEventListener("dblclick", function (e) {
+      const fieldLabel = eventFieldLabel(e);
+      if (fieldLabel) {
+        e.preventDefault();
+        e.stopPropagation();
+        const selection = window.getSelection && window.getSelection();
+        if (selection && selection.removeAllRanges) selection.removeAllRanges();
+        copyColumnLabelPath(fieldLabel.dataset.path || fieldLabel.title || "");
+        return;
+      }
       if (e.button !== 0 || locusUiEvent(e)) return;
       const hit = overlayHitAt(e.clientX, e.clientY);
       if (!hit || !hit.id) return;
