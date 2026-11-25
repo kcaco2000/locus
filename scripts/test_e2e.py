@@ -905,6 +905,74 @@ def main() -> int:
             popup.goto(f"chrome-extension://{context._ra_extension_id}/popup/popup.html")
             popup.wait_for_function("() => !document.querySelector('#field-mode').disabled")
             check("field_mode_popup_default_off", popup.locator("#field-mode").input_value() == "off", popup.locator("#field-mode").input_value())
+            reload_box = popup.evaluate(
+                """() => {
+                  const btn = document.getElementById('reload');
+                  const ver = document.getElementById('version');
+                  const b = btn.getBoundingClientRect();
+                  const v = ver.getBoundingClientRect();
+                  const style = getComputedStyle(btn);
+                  let focusRing = '';
+                  for (const sheet of document.styleSheets) {
+                    for (const rule of sheet.cssRules) {
+                      if (rule.selectorText === '.reload:focus-visible' && rule.style.outline) focusRing = rule.style.outline;
+                    }
+                  }
+                  return {
+                    w: b.width, h: b.height, radius: style.borderTopLeftRadius,
+                    border: style.borderTopWidth, borderStyle: style.borderTopStyle,
+                    leftOfVersion: b.right <= v.left + 0.5,
+                    centered: Math.abs((b.top + b.height / 2) - (v.top + v.height / 2)) <= 1,
+                    title: btn.getAttribute('title'),
+                    label: btn.getAttribute('aria-label'),
+                    svg: btn.querySelector('svg')?.getBoundingClientRect().width || 0,
+                    focusRing
+                  };
+                }"""
+            )
+            check(
+                "popup_reload_layout",
+                abs(reload_box["w"] - 28) <= 0.5 and abs(reload_box["h"] - 28) <= 0.5
+                and reload_box["radius"] == "7px" and abs(float(reload_box["border"].replace("px", "")) - 1) <= 0.2
+                and reload_box["borderStyle"] == "solid"
+                and reload_box["leftOfVersion"] and reload_box["centered"]
+                and reload_box["title"] == "重新加载插件" and reload_box["label"] == "重新加载插件"
+                and abs(reload_box["svg"] - 14) <= 0.5 and "2px" in reload_box["focusRing"],
+                str(reload_box),
+            )
+            popup.locator("body").screenshot(path="/opt/cursor/artifacts/popup-footer.png")
+            popup.locator("#reload").hover()
+            popup.locator("#reload .tip").wait_for(state="visible")
+            hover_color = popup.evaluate("() => getComputedStyle(document.getElementById('reload')).color")
+            check(
+                "popup_reload_tooltip",
+                popup.locator("#reload .tip").inner_text() == "重新加载插件" and hover_color == "rgb(232, 98, 12)",
+                hover_color,
+            )
+            cdp = popup.context.new_cdp_session(popup)
+            cdp.send("DOM.enable")
+            cdp.send("CSS.enable")
+            root_id = cdp.send("DOM.getDocument")["root"]["nodeId"]
+            reload_id = cdp.send("DOM.querySelector", {"nodeId": root_id, "selector": "#reload"})["nodeId"]
+            cdp.send("CSS.forcePseudoState", {"nodeId": reload_id, "forcedPseudoClasses": ["hover"]})
+            popup.locator("body").screenshot(path="/opt/cursor/artifacts/popup-reload-tooltip.png")
+            cdp.send("CSS.forcePseudoState", {"nodeId": reload_id, "forcedPseudoClasses": []})
+            stubbed = popup.evaluate(
+                """() => {
+                  window.__reloadCalls = 0;
+                  try {
+                    chrome.runtime.reload = () => { window.__reloadCalls += 1; };
+                  } catch (err) {
+                    return 'stub-failed:' + err;
+                  }
+                  return 'ok';
+                }"""
+            )
+            check("popup_reload_stubbed", stubbed == "ok", stubbed)
+            if stubbed == "ok":
+                popup.locator("#reload").click()
+                popup.wait_for_function("() => window.__reloadCalls === 1")
+                check("popup_reload_calls_runtime", popup.evaluate("() => window.__reloadCalls") == 1, "")
             popup.close()
 
             page.evaluate("() => window.postMessage({type:'__LOCUS_CMD_V1__', cmd:'set-panel', payload:true}, '*')")
@@ -1559,6 +1627,28 @@ def main() -> int:
                 and not any("ms=850" in c["url"] for c in filtered)
                 and page.locator("locus-root [data-role=duration]").input_value() == "1000",
                 str(filtered),
+            )
+            preset_labels = page.locator("locus-root .presets button").all_inner_texts()
+            check(
+                "duration_preset_order",
+                preset_labels == ["不限", ">200ms", ">500ms", ">1s", ">2s", ">3s"],
+                str(preset_labels),
+            )
+            page.locator("locus-root").locator('button[data-dur="2000"]').click()
+            page.wait_for_function(
+                """() => document.querySelector('locus-root')?.getAttribute('data-locus-min-ms') === '2000'""",
+                timeout=4000,
+            )
+            over_two = duration_cells()
+            over_two_ms = [float(c["ms"]) for c in over_two if c["ms"] != ""]
+            check(
+                "duration_filter_over_2s",
+                over_two_ms and min(over_two_ms) > 2000
+                and any("ms=3000" in c["url"] for c in over_two)
+                and not any("ms=1250" in c["url"] or "ms=850" in c["url"] for c in over_two)
+                and page.locator("locus-root [data-role=duration]").input_value() == "2000"
+                and page.locator("locus-root button[data-dur='2000']").inner_text() == ">2s",
+                str(over_two),
             )
             page.locator("locus-root").locator('button[data-dur="0"]').click()
             page.wait_for_function(

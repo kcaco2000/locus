@@ -3485,6 +3485,7 @@
           '<button type="button" data-dur="200">&gt;200ms</button>' +
           '<button type="button" data-dur="500">&gt;500ms</button>' +
           '<button type="button" data-dur="1000">&gt;1s</button>' +
+          '<button type="button" data-dur="2000">&gt;2s</button>' +
           '<button type="button" data-dur="3000">&gt;3s</button>' +
         "</div>" +
       "</div>" +
