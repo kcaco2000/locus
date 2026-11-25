@@ -2195,7 +2195,12 @@
   }
 
   function leafName(path) {
-    return String(path || "").split(".").pop().replace(/\[\]/g, "");
+    const parts = String(path || "").split(".");
+    for (let i = parts.length - 1; i >= 0; i--) {
+      const bare = parts[i].replace(/\[\d*\]/g, "");
+      if (bare) return bare;
+    }
+    return "";
   }
 
   function restoreHeaderPad(header) {
@@ -2572,16 +2577,23 @@
       '<span class="field-request"><span class="chip ' + esc(method.toLowerCase()) + '">' +
       esc(method) + '</span><span>' + esc(urlPath(record.url)) + '</span></span>' +
       (match.hit ? '<span class="field-value">= ' + esc(JSON.stringify(match.value)) + '</span>' +
-        '<button type="button" class="field-copy">复制字段路径</button><span class="field-feedback" role="status"></span>' : "");
+        '<button type="button" class="field-copy" data-copy="path">复制字段路径</button>' +
+        '<button type="button" class="field-copy" data-copy="name">复制字段名</button>' +
+        '<span class="field-feedback" role="status"></span>' : "");
     status.addEventListener("pointerenter", keepColumnOpen);
     status.addEventListener("pointerleave", scheduleColumnClose);
     shieldFieldControls(status);
     if (match.hit) {
-      status.querySelector(".field-copy").addEventListener("click", async function () {
-        const copied = await writeFieldPath(path);
-        if (activeColumn?.status !== status) return;
-        status.querySelector(".field-feedback").textContent = copied ? "已复制" : "复制失败";
-        scheduleColumns();
+      status.querySelectorAll(".field-copy").forEach(function (button) {
+        button.addEventListener("click", async function () {
+          const nameOnly = button.getAttribute("data-copy") === "name";
+          const text = nameOnly ? leafName(path) : path;
+          const copied = await writeFieldPath(text);
+          if (activeColumn?.status !== status) return;
+          status.querySelector(".field-feedback").textContent = copied ? (nameOnly ? "已复制字段名" : "已复制字段路径") : "复制失败";
+          if (copied) toast(nameOnly ? "已复制字段名" : "已复制字段路径");
+          scheduleColumns();
+        });
       });
     }
     activeColumn = { ...match, anchor, path, status };
@@ -2739,7 +2751,7 @@
     if (labelCopiedAt.leaf === leaf && now - labelCopiedAt.time < 400) return;
     labelCopiedAt = { leaf: leaf, time: now };
     const copied = writeFieldPathSync(leaf);
-    toast(copied ? "已复制字段路径" : "复制失败");
+    toast(copied ? "已复制字段名" : "复制失败");
     const selection = window.getSelection && window.getSelection();
     if (selection && selection.removeAllRanges) selection.removeAllRanges();
   }
@@ -2806,7 +2818,8 @@
       '<div class="field-request"><span class="chip ' + esc(method.toLowerCase()) + '">' + esc(method) +
       '</span><span>' + esc(urlPath(record.url)) + '</span></div>' +
       '<div class="field-value">= ' + esc(JSON.stringify(value)) + '</div>' +
-      '<div class="field-card-actions"><button type="button" class="field-copy">复制字段路径</button>' +
+      '<div class="field-card-actions"><button type="button" class="field-copy" data-copy="path">复制字段路径</button>' +
+      '<button type="button" class="field-copy" data-copy="name">复制字段名</button>' +
       '<span class="field-feedback" role="status"></span></div></div>';
     const outline = document.createElement("div");
     outline.className = "field-outline";
@@ -2821,11 +2834,16 @@
     el.addEventListener("pointerenter", keepFieldCardOpen);
     el.addEventListener("pointerleave", scheduleFieldCardClose);
     shieldFieldControls(el);
-    el.querySelector(".field-copy").addEventListener("click", async function () {
-      const copied = await writeFieldPath(hit.path);
-      if (activeFieldCard !== card) return;
-      el.querySelector(".field-feedback").textContent = copied ? "已复制" : "复制失败";
-      scheduleFieldCardPosition();
+    el.querySelectorAll(".field-copy").forEach(function (button) {
+      button.addEventListener("click", async function () {
+        const nameOnly = button.getAttribute("data-copy") === "name";
+        const text = nameOnly ? leafName(hit.path) : hit.path;
+        const copied = await writeFieldPath(text);
+        if (activeFieldCard !== card) return;
+        el.querySelector(".field-feedback").textContent = copied ? (nameOnly ? "已复制字段名" : "已复制字段路径") : "复制失败";
+        if (copied) toast(nameOnly ? "已复制字段名" : "已复制字段路径");
+        scheduleFieldCardPosition();
+      });
     });
     const options = { capture: true, passive: true, signal: signals.signal };
     window.addEventListener("scroll", scheduleFieldCardPosition, options);
@@ -4079,7 +4097,8 @@
         return '<button type="button" role="menuitem" data-act="' + pair[0] + '" data-id="' + esc(rec.id) + '">' + pair[1] + "</button>";
       }).join("");
       const fieldBtn = fieldHit && fieldHit.recordId === rec.id
-        ? '<button type="button" role="menuitem" data-act="field" data-id="' + esc(rec.id) + '" data-path="' + esc(fieldHit.path) + '">复制字段路径</button>'
+        ? '<button type="button" role="menuitem" data-act="field" data-id="' + esc(rec.id) + '" data-path="' + esc(fieldHit.path) + '">复制字段路径</button>' +
+          '<button type="button" role="menuitem" data-act="field-name" data-id="' + esc(rec.id) + '" data-path="' + esc(fieldHit.path) + '">复制字段名</button>'
         : "";
       return '<div class="ctx-group" data-id="' + esc(rec.id) + '">' + head + buttons + fieldBtn + "</div>";
     }).join("");
@@ -4104,13 +4123,15 @@
     if (act === "params") return "已复制请求参数";
     if (act === "result") return "已复制请求结果";
     if (act === "field") return "已复制字段路径";
+    if (act === "field-name") return "已复制字段名";
     return "已复制";
   }
 
   function performContextCopy(act, id, fieldPath) {
-    if (act === "field") {
-      if (!fieldPath) { toast("没有可复制的字段"); return; }
-      copyText(fieldPath, "已复制字段路径");
+    if (act === "field" || act === "field-name") {
+      const text = act === "field-name" ? leafName(fieldPath) : fieldPath;
+      if (!text) { toast("没有可复制的字段"); return; }
+      copyText(text, copyActionMessage(act));
       return;
     }
     const rec = state.records.find(function (r) { return r.id === id; });
