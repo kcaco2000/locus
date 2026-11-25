@@ -119,14 +119,15 @@ def set_field_mode(page, mode):
     already_open = panel.is_visible()
     if not already_open:
         page.evaluate("() => window.postMessage({type:'__LOCUS_CMD_V1__', cmd:'set-panel', payload:true}, '*')")
-    selector = panel.locator("[data-role=field-mode]")
-    selector.wait_for()
-    if selector.input_value() != mode:
-        selector.click()
-        selector.locator(f"option[value={mode}]").click()
+    root = panel.locator("[data-role=field-mode]")
+    root.wait_for()
+    if root.get_attribute("data-value") != mode:
+        root.locator(".field-mode-trigger").click()
+        root.locator(f"[data-role=field-option][data-value='{mode}']").click()
     wait_field_mode(page, mode)
     if not already_open:
         panel.locator("[data-act=close]").click()
+        panel.wait_for(state="hidden")
 
 
 def wait_field_mode(page, mode):
@@ -893,6 +894,106 @@ def main() -> int:
             check("service_worker_present", any("background.js" in (sw.url or "") for sw in sws) or len(sws) > 0, f"workers={[sw.url for sw in sws]}")
 
             host = wait_host(page)
+            check("field_mode_default_off", host.get_attribute("data-locus-field-mode") == "off", host.get_attribute("data-locus-field-mode") or "")
+            stat_value = page.locator("#stats .value", has_text="48,291").first
+            move_to_center(page, stat_value)
+            page.wait_for_timeout(400)
+            check("field_mode_default_hides_cards", page.locator("locus-root .field-card").count() == 0, "")
+            page.mouse.move(24, 24)
+
+            popup = context.new_page()
+            popup.goto(f"chrome-extension://{context._ra_extension_id}/popup/popup.html")
+            popup.wait_for_function("() => !document.querySelector('#field-mode').disabled")
+            check("field_mode_popup_default_off", popup.locator("#field-mode").input_value() == "off", popup.locator("#field-mode").input_value())
+            popup.close()
+
+            page.evaluate("() => window.postMessage({type:'__LOCUS_CMD_V1__', cmd:'set-panel', payload:true}, '*')")
+            page.locator("locus-root .toolrow").wait_for()
+            toolbar_metrics = page.evaluate(
+                """() => {
+                  const root = document.querySelector('locus-root').shadowRoot;
+                  const tool = root.querySelector('.toolrow');
+                  const trigger = tool.querySelector('.field-mode-trigger');
+                  const icon = tool.querySelector('.icon-btn');
+                  const tab = tool.querySelector('.tabs button');
+                  const tr = trigger.getBoundingClientRect();
+                  const ir = icon.getBoundingClientRect();
+                  const tabStyle = getComputedStyle(tab);
+                  const triggerStyle = getComputedStyle(trigger);
+                  return {
+                    triggerH: tr.height,
+                    iconH: ir.height,
+                    baseline: Math.abs((tr.top + tr.height / 2) - (ir.top + ir.height / 2)),
+                    triggerFont: triggerStyle.fontSize,
+                    tabFont: tabStyle.fontSize,
+                    triggerRadius: triggerStyle.borderRadius,
+                    iconRadius: getComputedStyle(icon).borderRadius,
+                    chevron: !!trigger.querySelector('svg.chevron'),
+                    label: trigger.querySelector('.field-mode-k')?.textContent || '',
+                    nativeSelect: !!tool.querySelector('select'),
+                    value: root.querySelector('[data-role=field-mode]')?.dataset.value || ''
+                  };
+                }"""
+            )
+            check(
+                "field_mode_toolbar_aligned",
+                toolbar_metrics["triggerH"] == toolbar_metrics["iconH"]
+                and toolbar_metrics["baseline"] <= 1
+                and toolbar_metrics["triggerFont"] == toolbar_metrics["tabFont"] == "12px"
+                and toolbar_metrics["triggerRadius"] == toolbar_metrics["iconRadius"]
+                and toolbar_metrics["chevron"] and toolbar_metrics["label"] == "字段显示"
+                and not toolbar_metrics["nativeSelect"] and toolbar_metrics["value"] == "off",
+                str(toolbar_metrics),
+            )
+            page.mouse.move(24, 24)
+            page.wait_for_timeout(200)
+            tool_box = page.locator("locus-root .toolrow").bounding_box()
+            page.screenshot(
+                path="/opt/cursor/artifacts/toolbar-field-mode.png",
+                clip={
+                    "x": max(0, tool_box["x"] - 8),
+                    "y": max(0, tool_box["y"] - 8),
+                    "width": tool_box["width"] + 16,
+                    "height": tool_box["height"] + 16,
+                },
+            )
+            trigger = page.locator("locus-root .field-mode-trigger")
+            trigger.focus()
+            trigger.press("ArrowDown")
+            menu = page.locator("locus-root .field-mode-menu")
+            menu.wait_for(state="visible")
+            menu_style = page.evaluate(
+                """() => {
+                  const menu = document.querySelector('locus-root').shadowRoot.querySelector('.field-mode-menu');
+                  const style = getComputedStyle(menu);
+                  return { bg: style.backgroundColor, color: style.color, native: !!menu.querySelector('select, option') };
+                }"""
+            )
+            check(
+                "field_mode_menu_dark",
+                menu_style["bg"] == "rgb(20, 22, 28)" and not menu_style["native"],
+                str(menu_style),
+            )
+            open_box = page.locator("locus-root .toolrow").bounding_box()
+            menu_box = menu.bounding_box()
+            page.screenshot(
+                path="/opt/cursor/artifacts/toolbar-field-mode-menu.png",
+                clip={
+                    "x": max(0, open_box["x"] - 8),
+                    "y": max(0, open_box["y"] - 8),
+                    "width": max(open_box["width"], menu_box["x"] + menu_box["width"] - open_box["x"]) + 16,
+                    "height": menu_box["y"] + menu_box["height"] - open_box["y"] + 24,
+                },
+            )
+            page.locator("locus-root [data-role=field-option][data-value=card]").click()
+            wait_field_mode(page, "card")
+            check("field_mode_toolbar_sets_card", page.locator("locus-root [data-role=field-mode]").get_attribute("data-value") == "card", "")
+            page.locator("locus-root .field-mode-trigger").click()
+            page.locator("locus-root [data-role=field-option][data-value=off]").click()
+            wait_field_mode(page, "off")
+            page.evaluate("() => window.postMessage({type:'__LOCUS_CMD_V1__', cmd:'set-panel', payload:false}, '*')")
+            page.locator("locus-root .panel").wait_for(state="hidden")
+
             info = host_debug(page)
             print("initial debug:", json.dumps(info, ensure_ascii=False)[:2000])
             check("captured_at_least_3", info["count"] >= 3, f"count={info['count']} debug={info['debug']}")

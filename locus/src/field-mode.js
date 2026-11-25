@@ -2,8 +2,8 @@
   "use strict";
 
   const KEY = "fieldMode";
-  const DEFAULT = "card";
-  const MODES = new Set(["off", DEFAULT, "column"]);
+  const DEFAULT = "off";
+  const MODES = new Set(["off", "card", "column"]);
 
   function observe(listener) {
     let receivedChange = false;

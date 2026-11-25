@@ -1606,24 +1606,36 @@
   display: flex; gap: 4px; margin-left: auto; align-items: center;
   flex-wrap: wrap; justify-content: flex-end; min-width: 0;
 }
-.field-mode {
-  display: inline-flex; flex: none; align-items: center; gap: 5px;
-  color: var(--muted); font-size: 11px;
+.toolrow { position: relative; z-index: 2; }
+.field-mode { position: relative; flex: none; }
+.field-mode-trigger {
+  appearance: none; display: inline-flex; align-items: center; gap: 6px;
+  height: 28px; padding: 0 8px 0 10px; border-radius: 8px; border: 1px solid transparent;
+  background: transparent; color: #d9d3c7; font: inherit; font-size: 12px; line-height: 1;
+  cursor: pointer; white-space: nowrap;
+  transition: background .12s ease, color .12s ease, border-color .12s ease;
 }
-.field-mode select {
-  height: 28px; padding: 0 5px; border-radius: 8px; border: 1px solid var(--line);
-  background: var(--sunken); color: var(--ink); font: inherit; color-scheme: dark;
+.field-mode-k { color: var(--muted); }
+.field-mode-value { color: var(--ink); }
+.field-mode-trigger .chevron { flex: none; }
+.field-mode-trigger:hover, .field-mode.open .field-mode-trigger { background: rgba(255,255,255,.08); color: #fff; }
+.field-mode-trigger:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.field-mode-menu {
+  position: absolute; top: calc(100% + 6px); right: 0; z-index: 3;
+  min-width: 112px; margin: 0; padding: 4px; border-radius: 9px;
+  background: var(--surface); color: var(--ink); border: 1px solid var(--line);
+  box-shadow: 0 16px 40px rgba(0,0,0,.45), 0 0 0 1px rgba(0,0,0,.35);
 }
-.field-mode select:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-@supports (appearance: base-select) {
-  .field-mode select, .field-mode select::picker(select) { appearance: base-select; }
-  .field-mode select::picker(select) {
-    margin-top: 4px; border: 1px solid var(--line); border-radius: 8px;
-    background: var(--surface); color: var(--ink);
-  }
-  .field-mode option { padding: 4px 8px; }
-  .field-mode option:hover { background: var(--raised); }
+.field-mode-menu[hidden] { display: none !important; }
+.field-mode-menu button {
+  appearance: none; display: flex; align-items: center; width: 100%; height: 28px;
+  padding: 0 10px; border: 0; border-radius: 7px; background: transparent; color: var(--muted);
+  font: inherit; font-size: 12px; line-height: 1; cursor: pointer; text-align: left;
 }
+.field-mode-menu button:hover, .field-mode-menu button:focus-visible {
+  background: rgba(255,255,255,.08); color: #fff; outline: none;
+}
+.field-mode-menu button[aria-selected="true"] { background: var(--raised); color: var(--ink); }
 .sep { width: 1px; height: 16px; background: var(--line); margin: 0 4px; flex: none; align-self: center; }
 .body { flex: 1; min-height: 0; display: flex; flex-direction: row; align-items: stretch; background: var(--surface); }
 .list-col { flex: 0 0 calc((100% - 6px) * var(--list-ratio)); min-width: 0; min-height: 0; display: flex; flex-direction: column; }
@@ -3480,9 +3492,17 @@
         '<div class="tabs"><button type="button" data-view="list" class="on">列表</button><button type="button" data-view="stats">统计</button></div>' +
         '<div class="actions">' +
           tipBtn("annotate", "区域标注", icons.region) +
-          '<label class="field-mode">字段显示<select data-role="field-mode">' +
-            '<option value="off">关闭</option><option value="card">卡片</option><option value="column">列头</option>' +
-          '</select></label>' +
+          '<div class="field-mode" data-role="field-mode" data-value="off">' +
+            '<button type="button" class="field-mode-trigger" aria-haspopup="listbox" aria-expanded="false" aria-controls="locus-field-menu" aria-label="字段显示，当前关闭">' +
+              '<span class="field-mode-k">字段显示</span><span class="field-mode-value">关闭</span>' +
+              '<svg class="chevron" viewBox="0 0 24 24" width="12" height="12" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>' +
+            "</button>" +
+            '<div class="field-mode-menu" id="locus-field-menu" role="listbox" aria-label="字段显示" hidden>' +
+              '<button type="button" role="option" data-role="field-option" data-value="off" aria-selected="true">关闭</button>' +
+              '<button type="button" role="option" data-role="field-option" data-value="card" aria-selected="false">卡片</button>' +
+              '<button type="button" role="option" data-role="field-option" data-value="column" aria-selected="false">列头</button>' +
+            "</div>" +
+          "</div>" +
           tipBtn("rules", "地址截断设置", icons.rules) +
           '<span class="sep"></span>' +
           tipBtn("curl", "复制为 cURL", icons.curl) +
@@ -3726,23 +3746,55 @@
     });
     panel.addEventListener("change", function (e) {
       const t = e.target;
-      if (t.dataset.role === "field-mode") {
-        if (!e.isTrusted) {
-          t.value = state.fieldMode;
-          return;
-        }
-        LocusFieldMode.set(t.value).catch(function () {
-          t.value = state.fieldMode;
-          toast("字段显示设置保存失败");
-        });
-        return;
-      }
       if (t.dataset.role === "method") state.filters.method = t.value;
       if (t.dataset.role === "status") state.filters.status = t.value;
       if (t.dataset.role === "duration") setMinDuration(t.value === "" ? 0 : t.value);
       else renderPanel(false);
     });
+    const fieldRoot = panel.querySelector("[data-role=field-mode]");
+    fieldRoot.addEventListener("keydown", function (e) {
+      const trigger = fieldRoot.querySelector(".field-mode-trigger");
+      const options = [...fieldRoot.querySelectorAll("[data-role=field-option]")];
+      const open = trigger.getAttribute("aria-expanded") === "true";
+      if (e.key === "Escape" && open) {
+        e.preventDefault();
+        setFieldMenuOpen(false);
+        trigger.focus();
+        return;
+      }
+      if (e.key === "Tab" && open) {
+        setFieldMenuOpen(false);
+        return;
+      }
+      if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+      if (e.target !== trigger && options.indexOf(e.target) === -1) return;
+      e.preventDefault();
+      if (!open) setFieldMenuOpen(true);
+      const selected = options.findIndex(function (opt) { return opt.getAttribute("aria-selected") === "true"; });
+      const from = options.indexOf(e.target);
+      const start = from >= 0 ? from : (selected >= 0 ? selected : 0);
+      const dest = !open || from < 0
+        ? options[e.key === "ArrowUp" ? (start - 1 + options.length) % options.length : start]
+        : options[(start + (e.key === "ArrowDown" ? 1 : -1) + options.length) % options.length];
+      dest.focus();
+    });
+    document.addEventListener("pointerdown", function (e) {
+      if (!fieldRoot.querySelector(".field-mode-menu") || fieldRoot.querySelector(".field-mode-menu").hidden) return;
+      const path = e.composedPath ? e.composedPath() : [];
+      if (path.indexOf(fieldRoot) === -1) setFieldMenuOpen(false);
+    }, true);
+
     panel.addEventListener("click", function (e) {
+      const fieldOpt = e.target.closest("[data-role=field-option]");
+      if (fieldOpt && fieldRoot.contains(fieldOpt)) {
+        chooseFieldMode(fieldOpt.dataset.value);
+        return;
+      }
+      const fieldTrigger = e.target.closest(".field-mode-trigger");
+      if (fieldTrigger && fieldRoot.contains(fieldTrigger)) {
+        setFieldMenuOpen(fieldTrigger.getAttribute("aria-expanded") !== "true");
+        return;
+      }
       const btn = e.target.closest("button");
       const row = e.target.closest(".row");
       const srow = e.target.closest(".srow");
@@ -3862,7 +3914,7 @@
       b.classList.toggle("on", b.dataset.view === state.view);
     });
     panel.querySelector('[data-act="annotate"]').classList.toggle("on", state.annotateOn);
-    panel.querySelector('[data-role="field-mode"]').value = state.fieldMode;
+    syncFieldModeControl(panel);
 
     const search = shadow().querySelector("[data-role=search]");
     const method = shadow().querySelector("[data-role=method]");
@@ -4268,6 +4320,47 @@
     if (isTop && state.panelOpen) renderPanel(false);
     syncUi();
     updateDebug();
+  }
+
+  function fieldModeLabel(mode) {
+    if (mode === "card") return "卡片";
+    if (mode === "column") return "列头";
+    return "关闭";
+  }
+
+  function setFieldMenuOpen(open) {
+    const root = shadow().querySelector("[data-role=field-mode]");
+    if (!root) return;
+    const menu = root.querySelector(".field-mode-menu");
+    const trigger = root.querySelector(".field-mode-trigger");
+    if (!menu || !trigger) return;
+    menu.hidden = !open;
+    trigger.setAttribute("aria-expanded", open ? "true" : "false");
+    root.classList.toggle("open", !!open);
+  }
+
+  function syncFieldModeControl(panel) {
+    const root = panel && panel.querySelector("[data-role=field-mode]");
+    if (!root) return;
+    const label = fieldModeLabel(state.fieldMode);
+    root.dataset.value = state.fieldMode;
+    const value = root.querySelector(".field-mode-value");
+    if (value) value.textContent = label;
+    const trigger = root.querySelector(".field-mode-trigger");
+    if (trigger) trigger.setAttribute("aria-label", "字段显示，当前" + label);
+    root.querySelectorAll("[data-role=field-option]").forEach(function (opt) {
+      opt.setAttribute("aria-selected", opt.dataset.value === state.fieldMode ? "true" : "false");
+    });
+  }
+
+  function chooseFieldMode(mode) {
+    setFieldMenuOpen(false);
+    if (!mode || mode === state.fieldMode) return;
+    const trigger = shadow().querySelector(".field-mode-trigger");
+    if (trigger) trigger.focus();
+    LocusFieldMode.set(mode).catch(function () {
+      toast("字段显示设置保存失败");
+    });
   }
 
   function setFieldMode(mode) {
