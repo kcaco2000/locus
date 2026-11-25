@@ -243,7 +243,7 @@ def exercise_field_display(context, page, check):
         popup_mode = popup.locator("#field-mode")
         popup.wait_for_function("() => !document.querySelector('#field-mode').disabled")
         check("field_mode_popup_default", popup_mode.input_value() == "card", popup_mode.input_value())
-        check("field_mode_popup_version", popup.locator("#version").inner_text() == "版本 1.10.0", "")
+        check("field_mode_popup_version", popup.locator("#version").inner_text() == "版本 1.11.0", "")
 
         popup_mode.select_option("off")
         wait_field_mode(page, "off")
@@ -617,6 +617,20 @@ def run_url_rule_unit_tests() -> None:
     proc = subprocess.run(["node", str(ROOT / "scripts" / "test_url_rules.js")], text=True)
     if proc.returncode != 0:
         raise RuntimeError("url rule unit tests failed")
+    duration = subprocess.run(["node", str(ROOT / "scripts" / "test_duration.js")], text=True)
+    if duration.returncode != 0:
+        raise RuntimeError("duration unit tests failed")
+
+
+def format_duration(ms) -> str:
+    proc = subprocess.run(
+        ["node", "-e", "process.stdout.write(require('./locus/src/duration.js').format(process.argv[1]))", str(ms)],
+        cwd=ROOT,
+        text=True,
+        capture_output=True,
+        check=True,
+    )
+    return proc.stdout
 
 
 def wait_preview(opt, text: str) -> None:
@@ -1357,6 +1371,93 @@ def main() -> int:
                   return r > 0.34 && r < 0.46;
                 }""",
                 timeout=3000,
+            )
+            page.locator("locus-root").locator('button[data-dur="0"]').click()
+            page.wait_for_function(
+                """() => document.querySelector('locus-root')?.getAttribute('data-locus-min-ms') === '0'""",
+                timeout=4000,
+            )
+            page.evaluate(
+                """async () => {
+                  await Promise.all([
+                    fetch('/api/slow?ms=850'),
+                    fetch('/api/slow?ms=1250'),
+                    fetch('/api/slow?ms=3000')
+                  ]);
+                }"""
+            )
+            page.wait_for_function(
+                """() => {
+                  const text = document.querySelector('locus-root')?.shadowRoot?.querySelector('[data-role=list]')?.innerText || '';
+                  return text.includes('ms=850') && text.includes('ms=1250') && text.includes('ms=3000');
+                }""",
+                timeout=8000,
+            )
+
+            def duration_cells():
+                return page.evaluate(
+                    """() => [...document.querySelector('locus-root').shadowRoot.querySelectorAll('[data-role=list] .row')].map((row) => {
+                      const dur = row.querySelector('.dur');
+                      return {
+                        url: row.querySelector('.url')?.textContent || '',
+                        text: dur?.textContent || '',
+                        ms: dur?.dataset.ms || ''
+                      };
+                    })"""
+                )
+
+            cells = duration_cells()
+            sample = [c for c in cells if "ms=850" in c["url"] or "ms=1250" in c["url"] or "ms=3000" in c["url"]]
+            formatted_ok = len(sample) == 3 and all(c["text"] == format_duration(c["ms"]) for c in sample)
+            check("duration_list_uses_formatter", formatted_ok, str(sample))
+            long_cell = next(c for c in sample if "ms=3000" in c["url"])
+            short_cell = next(c for c in sample if "ms=850" in c["url"])
+            check(
+                "duration_list_seconds_and_ms",
+                long_cell["text"].endswith("s") and not long_cell["text"].endswith("ms") and float(long_cell["ms"]) >= 1000
+                and short_cell["text"].endswith("ms") and float(short_cell["ms"]) < 1000,
+                str(sample),
+            )
+
+            page.locator("locus-root").locator('button[data-view="stats"]').click()
+            page.wait_for_function(
+                """() => {
+                  const row = [...document.querySelector('locus-root').shadowRoot.querySelectorAll('.srow')]
+                    .find((node) => (node.querySelector('.ep')?.textContent || '').endsWith('/api/slow'));
+                  return !!row?.querySelector('.timing');
+                }""",
+                timeout=4000,
+            )
+            timing = page.evaluate(
+                """() => {
+                  const row = [...document.querySelector('locus-root').shadowRoot.querySelectorAll('.srow')]
+                    .find((node) => (node.querySelector('.ep')?.textContent || '').endsWith('/api/slow'));
+                  const cell = row.querySelector('.timing');
+                  return { text: cell.textContent, avg: cell.dataset.avg, max: cell.dataset.max, total: cell.dataset.total };
+                }"""
+            )
+            stats_text = format_duration(timing["avg"]) + " / " + format_duration(timing["max"])
+            check(
+                "duration_stats_uses_formatter",
+                timing["text"] == stats_text
+                and float(timing["max"]) >= 1000
+                and abs(float(timing["total"]) - (float(timing["avg"]) * 3)) < 0.2,
+                str(timing),
+            )
+            page.locator("locus-root").locator('button[data-view="list"]').click()
+            page.locator("locus-root").locator('button[data-dur="1000"]').click()
+            page.wait_for_function(
+                """() => document.querySelector('locus-root')?.getAttribute('data-locus-min-ms') === '1000'""",
+                timeout=4000,
+            )
+            filtered = duration_cells()
+            visible_ms = [float(c["ms"]) for c in filtered if c["ms"] != ""]
+            check(
+                "duration_filter_keeps_raw_ms",
+                visible_ms and min(visible_ms) > 1000 and any("ms=3000" in c["url"] for c in filtered)
+                and not any("ms=850" in c["url"] for c in filtered)
+                and page.locator("locus-root [data-role=duration]").input_value() == "1000",
+                str(filtered),
             )
             page.locator("locus-root").locator('button[data-dur="0"]').click()
             page.wait_for_function(

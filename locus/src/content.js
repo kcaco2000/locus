@@ -1704,10 +1704,11 @@
 .reason { font-size: 11px; color: var(--muted); margin: 4px 0 8px; }
 .stats { flex: 1; overflow: auto; }
 .srow {
-  grid-template-columns: 52px 1fr 36px 78px 40px;
+  grid-template-columns: 52px minmax(0, 1fr) 36px 132px 40px;
   padding: 8px 12px; border-bottom: 1px solid rgba(255,255,255,.04); font-size: 11px;
 }
 .shead { color: var(--muted); font-size: 10px; letter-spacing: .06em; cursor: default; }
+.srow .timing { font-variant-numeric: tabular-nums; white-space: nowrap; text-align: right; }
 .resize {
   position: absolute; bottom: 0; width: 24px; height: 24px; z-index: 2;
   pointer-events: auto; touch-action: none; user-select: none;
@@ -3890,7 +3891,7 @@
             '<span class="method chip ' + esc((r.method || "").toLowerCase()) + '">' + esc(r.method) + "</span>" +
             '<span class="url" title="' + esc(r.url) + '">' + esc(listPath(r)) + "</span>" +
             '<span class="st ' + sc + '">' + esc(r.error && !r.status ? "ERR" : String(r.status)) + "</span>" +
-            '<span class="dur">' + esc(String(r.duration || 0)) + "ms</span></div>";
+            '<span class="dur" data-ms="' + esc(String(Number(r.duration) || 0)) + '">' + esc(LocusDuration.format(r.duration)) + "</span></div>";
         }).join("");
       }
       const selected = state.selectedId
@@ -3906,14 +3907,15 @@
         statsEl.innerHTML =
           '<div class="srow shead"><span>方法</span><span>接口</span><span>次数</span><span>平均 / 最大</span><span>错误</span></div>' +
           groups.map(function (g) {
-            const avg = g.count ? Math.round((g.total / g.count) * 10) / 10 : 0;
+            const avg = g.count ? g.total / g.count : 0;
             let path = g.endpoint;
             try { path = new URL(g.endpoint).pathname || g.endpoint; } catch (_) {}
             return '<div class="srow" data-endpoint="' + esc(g.endpoint) + '" data-method="' + esc(g.method) + '">' +
               '<span class="chip ' + esc((g.method || "").toLowerCase()) + '">' + esc(g.method) + "</span>" +
               '<span class="ep" title="' + esc(g.endpoint) + '">' + esc(path) + "</span>" +
               "<span>" + g.count + "</span>" +
-              "<span>" + avg + " / " + g.max + "</span>" +
+              '<span class="timing" data-avg="' + esc(String(avg)) + '" data-max="' + esc(String(g.max)) + '" data-total="' + esc(String(g.total)) + '">' +
+                esc(LocusDuration.format(avg)) + " / " + esc(LocusDuration.format(g.max)) + "</span>" +
               "<span>" + g.errors + "</span></div>";
           }).join("");
       }
