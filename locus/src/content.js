@@ -2459,8 +2459,26 @@
     status.style.top = Math.max(8, top) + "px";
   }
 
+  let labelGesture = 0;
+
   function scheduleColumns() {
+    if (labelGesture) {
+      scheduleColumns.pending = true;
+      return;
+    }
     if (columnSignals && !columnFrame) columnFrame = requestAnimationFrame(drawColumns);
+  }
+
+  function holdLabelRedraw() {
+    labelGesture++;
+    clearTimeout(holdLabelRedraw.timer);
+    holdLabelRedraw.timer = setTimeout(function () {
+      labelGesture = 0;
+      if (scheduleColumns.pending) {
+        scheduleColumns.pending = false;
+        scheduleColumns();
+      }
+    }, 450);
   }
 
   function setColumnTracking(on) {
@@ -2655,11 +2673,90 @@
     });
   }
 
-  function copyColumnLabelPath(path) {
-    if (!path) return;
-    writeFieldPath(path).then(function (copied) {
-      toast(copied ? "已复制字段路径" : "复制失败");
-    });
+  function writeFieldPathSync(path) {
+    let copied = false;
+    function onCopy(event) {
+      if (!event.clipboardData) return;
+      event.clipboardData.setData("text/plain", path);
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      copied = true;
+    }
+    document.addEventListener("copy", onCopy, true);
+    const area = document.createElement("textarea");
+    area.value = path;
+    area.setAttribute("readonly", "");
+    area.setAttribute("aria-hidden", "true");
+    area.style.cssText = "position:fixed;top:0;left:0;width:1px;height:1px;opacity:0;pointer-events:none";
+    document.documentElement.appendChild(area);
+    area.focus({ preventScroll: true });
+    area.select();
+    try { copied = document.execCommand("copy") || copied; }
+    catch (_) {}
+    area.remove();
+    document.removeEventListener("copy", onCopy, true);
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(path).then(function () {}, function () {});
+    }
+    return copied;
+  }
+
+  let labelClick = null;
+  let labelCopiedAt = { leaf: "", time: 0 };
+
+  function labelElements() {
+    const root = state.host && state.host.shadowRoot;
+    return root ? root.querySelectorAll(".field-column-label") : [];
+  }
+
+  function labelAtPoint(x, y) {
+    const labels = labelElements();
+    for (let i = labels.length - 1; i >= 0; i--) {
+      const rect = labels[i].getBoundingClientRect();
+      if (x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom) return labels[i];
+    }
+    const root = state.host && state.host.shadowRoot;
+    if (root && typeof root.elementFromPoint === "function") {
+      const inner = root.elementFromPoint(x, y);
+      const label = inner && inner.closest && inner.closest(".field-column-label");
+      if (label) return label;
+    }
+    return null;
+  }
+
+  function labelFromEvent(e) {
+    const fromPath = eventFieldLabel(e);
+    if (fromPath) return fromPath;
+    if (e.clientX == null || e.clientY == null) return null;
+    return labelAtPoint(e.clientX, e.clientY);
+  }
+
+  function copyColumnLeaf(label) {
+    const path = label && (label.dataset.path || label.title) || "";
+    const leaf = leafName(path);
+    if (!leaf) return;
+    const now = Date.now();
+    if (labelCopiedAt.leaf === leaf && now - labelCopiedAt.time < 400) return;
+    labelCopiedAt = { leaf: leaf, time: now };
+    const copied = writeFieldPathSync(leaf);
+    toast(copied ? "已复制字段路径" : "复制失败");
+    const selection = window.getSelection && window.getSelection();
+    if (selection && selection.removeAllRanges) selection.removeAllRanges();
+  }
+
+  function noteLabelClick(e, label) {
+    const now = Date.now();
+    const leaf = leafName(label.dataset.path || label.title || "");
+    const prev = labelClick;
+    const repeat = prev && prev.leaf === leaf && now - prev.time < 500 &&
+      Math.abs(e.clientX - prev.x) < 12 && Math.abs(e.clientY - prev.y) < 12;
+    if (repeat || e.detail >= 2) {
+      e.preventDefault();
+      copyColumnLeaf(label);
+      labelClick = null;
+      return;
+    }
+    labelClick = { leaf: leaf, time: now, x: e.clientX, y: e.clientY };
   }
 
   async function writeFieldPath(path) {
@@ -2879,13 +2976,29 @@
       }
       showTooltip(hit.id, e.clientX, e.clientY);
     }, true);
-    document.addEventListener("mousedown", function (e) {
+    function claimLabelEvent(e) {
+      const label = labelFromEvent(e);
+      if (!label) return null;
+      holdLabelRedraw();
+      e.stopImmediatePropagation();
+      return label;
+    }
+    for (const type of ["pointerdown", "mousedown", "pointerup", "mouseup"]) {
+      document.addEventListener(type, function (e) {
+        if (e.button !== 0) return;
+        const label = claimLabelEvent(e);
+        if (!label) return;
+        if ((type === "mousedown" || type === "pointerdown") && e.detail >= 2) e.preventDefault();
+      }, true);
+    }
+    document.addEventListener("click", function (e) {
       if (e.button !== 0) return;
-      if (eventFieldLabel(e)) {
-        if (e.detail >= 2) e.preventDefault();
-        return;
-      }
-      if (e.detail < 2 || locusUiEvent(e)) return;
+      const label = claimLabelEvent(e);
+      if (!label) return;
+      noteLabelClick(e, label);
+    }, true);
+    document.addEventListener("mousedown", function (e) {
+      if (e.button !== 0 || e.detail < 2 || locusUiEvent(e) || labelFromEvent(e)) return;
       if (!overlayHitAt(e.clientX, e.clientY)) return;
       const el = e.target && e.target.nodeType === 1 ? e.target : e.target && e.target.parentElement;
       if (!el || !el.style) return;
@@ -2894,13 +3007,13 @@
       requestAnimationFrame(function () { el.style.userSelect = previous; });
     }, true);
     document.addEventListener("dblclick", function (e) {
-      const fieldLabel = eventFieldLabel(e);
+      const fieldLabel = labelFromEvent(e);
       if (fieldLabel) {
         e.preventDefault();
-        e.stopPropagation();
+        e.stopImmediatePropagation();
         const selection = window.getSelection && window.getSelection();
         if (selection && selection.removeAllRanges) selection.removeAllRanges();
-        copyColumnLabelPath(fieldLabel.dataset.path || fieldLabel.title || "");
+        copyColumnLeaf(fieldLabel);
         return;
       }
       if (e.button !== 0 || locusUiEvent(e)) return;
@@ -4353,7 +4466,43 @@
     } catch (_) {}
   }
 
+  function bindLabelCopy() {
+    if (bindLabelCopy.done) return;
+    bindLabelCopy.done = true;
+    function claim(e) {
+      const label = labelFromEvent(e);
+      if (!label) return null;
+      holdLabelRedraw();
+      e.stopImmediatePropagation();
+      return label;
+    }
+    for (const type of ["pointerdown", "mousedown", "pointerup", "mouseup"]) {
+      document.addEventListener(type, function (e) {
+        if (e.button !== 0) return;
+        const label = claim(e);
+        if (!label) return;
+        if ((type === "mousedown" || type === "pointerdown") && e.detail >= 2) e.preventDefault();
+      }, true);
+    }
+    document.addEventListener("click", function (e) {
+      if (e.button !== 0) return;
+      const label = claim(e);
+      if (!label) return;
+      noteLabelClick(e, label);
+    }, true);
+    document.addEventListener("dblclick", function (e) {
+      const label = labelFromEvent(e);
+      if (!label) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      const selection = window.getSelection && window.getSelection();
+      if (selection && selection.removeAllRanges) selection.removeAllRanges();
+      copyColumnLeaf(label);
+    }, true);
+  }
+
   function boot() {
+    bindLabelCopy();
     startObserver();
     if (document.documentElement) ensureHost();
     bindWindowSignals();

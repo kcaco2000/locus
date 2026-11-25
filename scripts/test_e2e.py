@@ -239,7 +239,7 @@ def exercise_field_display(context, page, check):
         popup_mode = popup.locator("#field-mode")
         popup.wait_for_function("() => !document.querySelector('#field-mode').disabled")
         check("field_mode_popup_default", popup_mode.input_value() == "card", popup_mode.input_value())
-        check("field_mode_popup_version", popup.locator("#version").inner_text() == "版本 1.9.0", "")
+        check("field_mode_popup_version", popup.locator("#version").inner_text() == "版本 1.9.1", "")
 
         popup_mode.select_option("off")
         wait_field_mode(page, "off")
@@ -364,12 +364,12 @@ def exercise_field_display(context, page, check):
         page.wait_for_timeout(200)
         covered_settled = region_boxes_cover_tables(page)
         check("field_column_regions_settled", covered_settled.get("ok"), str(covered_settled))
-        org_path = "data.records[].birthday"
+        id_path = "data.records[].idCard"
         narrowed = page.evaluate(
             """(path) => {
               const root = document.querySelector('locus-root').shadowRoot;
               const style = document.createElement('style');
-              style.textContent = `.field-column-label[data-path="${path}"] { width: 36px !important; max-width: 36px !important; }`;
+              style.textContent = `.field-column-label[data-path="${path}"] { width: 28px !important; max-width: 28px !important; }`;
               root.appendChild(style);
               const label = [...root.querySelectorAll('.field-column-label')].find((el) => el.dataset.path === path);
               if (!label) return { ok: false };
@@ -377,21 +377,21 @@ def exercise_field_display(context, page, check):
                 ok: true,
                 truncated: label.scrollWidth > label.clientWidth + 1,
                 leaf: label.textContent,
-                title: label.title,
-                shown: label.innerText
+                title: label.title
               };
             }""",
-            org_path,
+            id_path,
         )
         check("field_column_label_truncated", narrowed.get("ok") and narrowed.get("truncated")
-              and narrowed.get("leaf") == "birthday" and narrowed.get("title") == org_path, str(narrowed))
-        org_label = birthday_chip
+              and narrowed.get("leaf") == "idCard" and narrowed.get("title") == id_path, str(narrowed))
+        id_label = page.locator("locus-root .field-column-label[data-path='data.records[].idCard']")
         panel_before = page.locator("locus-root").get_attribute("data-locus-panel")
         page.evaluate("async () => { await navigator.clipboard.writeText('sentinel'); }")
-        move_to_center(page, org_label)
-        page.mouse.click(org_label.bounding_box()["x"] + 8, org_label.bounding_box()["y"] + 8)
-        page.wait_for_timeout(250)
+        id_box = id_label.bounding_box()
+        page.mouse.click(id_box["x"] + 8, id_box["y"] + 8)
+        page.wait_for_timeout(600)
         check("field_column_label_click_does_nothing", read_clipboard(page) == "sentinel"
+              and page.evaluate("() => window.__idCardSorts === 0")
               and page.locator("locus-root").get_attribute("data-locus-panel") == panel_before
               and not page.locator("locus-root .panel").is_visible(), read_clipboard(page))
         page.evaluate(
@@ -400,15 +400,41 @@ def exercise_field_display(context, page, check):
               if (toast) toast.hidden = true;
             }"""
         )
-        page.mouse.dblclick(org_label.bounding_box()["x"] + 8, org_label.bounding_box()["y"] + 8)
+        page.mouse.click(id_box["x"] + 8, id_box["y"] + 8)
+        page.evaluate(
+            """() => {
+              const head = document.getElementById('group-head');
+              window.__groupHead = head ? head.innerHTML : '';
+              if (head) head.innerHTML = head.innerHTML;
+              window.dispatchEvent(new Event('resize'));
+            }"""
+        )
+        page.mouse.click(id_box["x"] + 8, id_box["y"] + 8)
         page.locator("locus-root .toast").wait_for(state="visible")
         copied_label = read_clipboard(page).strip()
-        check("field_column_label_copies_full_path", copied_label == org_path
+        check("field_column_label_copies_leaf", copied_label == "idCard"
               and "已复制字段路径" in page.locator("locus-root .toast").inner_text()
               and page.evaluate("() => window.getSelection().toString()") == ""
+              and page.evaluate("() => window.__idCardSorts === 0 && window.__pageDblclicks === 0")
               and page.locator("locus-root").get_attribute("data-locus-panel") == panel_before
               and not page.locator("locus-root .panel").is_visible(), copied_label)
         page.screenshot(path=str(SHOT / "column-label-copy.png"), full_page=False)
+        page.evaluate(
+            """() => {
+              const head = document.getElementById('group-head');
+              if (head && window.__groupHead) head.innerHTML = window.__groupHead;
+              if (head) {
+                for (const cell of head.querySelectorAll('th')) {
+                  cell.style.height = '';
+                  cell.style.minHeight = '';
+                  cell.style.paddingBottom = '';
+                  cell.style.boxSizing = '';
+                }
+              }
+              window.dispatchEvent(new Event('resize'));
+            }"""
+        )
+        page.wait_for_timeout(300)
         page.evaluate(
             """() => {
               const toast = document.querySelector('locus-root')?.shadowRoot?.querySelector('.toast');
@@ -469,7 +495,7 @@ def exercise_field_display(context, page, check):
         page.mouse.dblclick(detail_label.bounding_box()["x"] + 8, detail_label.bounding_box()["y"] + 8)
         page.locator("locus-root .toast").wait_for(state="visible")
         copied_vertical = read_clipboard(page).strip()
-        check("field_column_vertical_label_copies_full_path", copied_vertical == detail_path
+        check("field_column_vertical_label_copies_leaf", copied_vertical == "childName"
               and "已复制字段路径" in page.locator("locus-root .toast").inner_text()
               and page.evaluate("() => window.getSelection().toString()") == ""
               and not page.locator("locus-root .panel").is_visible(), copied_vertical)

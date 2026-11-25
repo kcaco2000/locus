@@ -132,7 +132,7 @@
   </div>
   <script src="score.js"></script>
   <script>
-    var KEYS = ["city", "district", "childName", "gender", "idType", "idNo", "birthday", "ageText", "createdAt", "orgName", "firstCount", "reCount", "lastScreen"];
+    var KEYS = ["city", "district", "childName", "gender", "idType", "idCard", "birthday", "ageText", "createdAt", "orgName", "firstCount", "reCount", "lastScreen"];
     function maskId(id) {
       id = String(id || "");
       if (id.length < 4) return id;
@@ -148,8 +148,8 @@
         a.className = "link";
         a.textContent = rec.childName;
         box.appendChild(a);
-      } else if (key === "idNo") {
-        box.textContent = maskId(rec.idNo);
+      } else if (key === "idCard" || key === "idNo") {
+        box.textContent = maskId(rec.idCard || rec.idNo);
       } else if (key === "orgName") {
         var span = document.createElement("span");
         span.className = "ellipsis";
@@ -190,7 +190,7 @@
     var DETAIL_FIELDS = [
       ["childName", "儿童姓名"],
       ["gender", "性别"],
-      ["idNo", "儿童证件号"],
+      ["idCard", "儿童证件号"],
       ["birthday", "出生日期"],
       ["ageText", "当前年龄"],
       ["orgName", "建档单位"],
@@ -208,7 +208,7 @@
         var td = document.createElement("td");
         td.setAttribute("data-k", pair[0]);
         var value = rec[pair[0]];
-        td.textContent = pair[0] === "idNo" ? maskId(value) : (value == null ? "" : String(value));
+        td.textContent = pair[0] === "idCard" ? maskId(value) : (value == null ? "" : String(value));
         tr.appendChild(th);
         tr.appendChild(td);
         body.appendChild(tr);
@@ -255,6 +255,18 @@
             });
           });
           window.__locusFieldExpect = expectFields;
+          window.__idCardSorts = 0;
+          window.__pageDblclicks = 0;
+          document.addEventListener("click", function (event) {
+            var th = event.target && event.target.closest && event.target.closest("th");
+            if (!th || th.textContent.indexOf("儿童证件号") === -1) return;
+            window.__idCardSorts++;
+            var head = document.getElementById("group-head");
+            if (head) head.innerHTML = head.innerHTML;
+          }, true);
+          document.addEventListener("dblclick", function () {
+            window.__pageDblclicks++;
+          }, true);
           window.__tableLoaded = true;
         });
       }, 700);
