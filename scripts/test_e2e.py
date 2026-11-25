@@ -193,12 +193,16 @@ def exercise_field_display(context, page, check):
     check("field_card_preserves_focus", page.evaluate("() => document.activeElement.id === 'keyword'"), "")
 
     page.evaluate("() => { window.fieldClicks = 0; document.addEventListener('click', () => window.fieldClicks++); }")
-    move_to_center(page, card.locator(".field-copy"))
+    move_to_center(page, card.locator(".field-copy[data-copy=path]"))
     page.wait_for_timeout(350)
     check("field_card_stays_open_on_enter", card.is_visible(), "")
-    card.locator(".field-copy").click()
-    card.get_by_text("已复制", exact=True).wait_for()
+    card.locator(".field-copy[data-copy=path]").click()
+    card.get_by_text("已复制字段路径", exact=True).wait_for()
     check("field_card_copy", read_clipboard(page) == expected_path, read_clipboard(page))
+    card.locator(".field-copy[data-copy=name]").click()
+    page.locator("locus-root .toast").wait_for(state="visible")
+    check("field_card_copy_name", read_clipboard(page) == "birthday"
+          and "已复制字段名" in page.locator("locus-root .toast").inner_text(), read_clipboard(page))
     check("field_card_click_isolated", page.evaluate("() => window.fieldClicks === 0 && document.activeElement.id === 'keyword'"), "")
     page.screenshot(path=str(SHOT / "field-card.png"), full_page=False)
     page.mouse.move(16, 16)
@@ -239,7 +243,7 @@ def exercise_field_display(context, page, check):
         popup_mode = popup.locator("#field-mode")
         popup.wait_for_function("() => !document.querySelector('#field-mode').disabled")
         check("field_mode_popup_default", popup_mode.input_value() == "card", popup_mode.input_value())
-        check("field_mode_popup_version", popup.locator("#version").inner_text() == "版本 1.9.1", "")
+        check("field_mode_popup_version", popup.locator("#version").inner_text() == "版本 1.10.0", "")
 
         popup_mode.select_option("off")
         wait_field_mode(page, "off")
@@ -413,7 +417,7 @@ def exercise_field_display(context, page, check):
         page.locator("locus-root .toast").wait_for(state="visible")
         copied_label = read_clipboard(page).strip()
         check("field_column_label_copies_leaf", copied_label == "idCard"
-              and "已复制字段路径" in page.locator("locus-root .toast").inner_text()
+              and "已复制字段名" in page.locator("locus-root .toast").inner_text()
               and page.evaluate("() => window.getSelection().toString()") == ""
               and page.evaluate("() => window.__idCardSorts === 0 && window.__pageDblclicks === 0")
               and page.locator("locus-root").get_attribute("data-locus-panel") == panel_before
@@ -496,7 +500,7 @@ def exercise_field_display(context, page, check):
         page.locator("locus-root .toast").wait_for(state="visible")
         copied_vertical = read_clipboard(page).strip()
         check("field_column_vertical_label_copies_leaf", copied_vertical == "childName"
-              and "已复制字段路径" in page.locator("locus-root .toast").inner_text()
+              and "已复制字段名" in page.locator("locus-root .toast").inner_text()
               and page.evaluate("() => window.getSelection().toString()") == ""
               and not page.locator("locus-root .panel").is_visible(), copied_vertical)
         page.evaluate(
@@ -513,7 +517,7 @@ def exercise_field_display(context, page, check):
         detail_cell.scroll_into_view_if_needed()
         move_to_center(page, detail_cell)
         check("field_column_vertical_copies_path", status.locator(".field-path").inner_text() == detail_path
-              and status.locator(".field-copy").count() == 1, status.inner_text())
+              and status.locator(".field-copy").count() == 2, status.inner_text())
         page.mouse.move(16, 16)
         status.wait_for(state="detached")
         page.evaluate("() => window.scrollTo(0, 0)")
@@ -545,12 +549,16 @@ def exercise_field_display(context, page, check):
               and card.count() == 0, status.inner_text())
         table_box = page.locator("#record-table .el-table").bounding_box()
         check("field_column_status_at_table_bottom", status.bounding_box()["y"] >= table_box["y"] + table_box["height"], "")
-        move_to_center(page, status.locator(".field-copy"))
+        move_to_center(page, status.locator(".field-copy[data-copy=path]"))
         page.wait_for_timeout(350)
         check("field_column_status_stays_open_on_enter", status.is_visible(), "")
-        status.locator(".field-copy").click()
-        status.get_by_text("已复制", exact=True).wait_for()
+        status.locator(".field-copy[data-copy=path]").click()
+        status.get_by_text("已复制字段路径", exact=True).wait_for()
         check("field_column_copies_concrete_path", read_clipboard(page) == expected_path, "")
+        status.locator(".field-copy[data-copy=name]").click()
+        page.locator("locus-root .toast").wait_for(state="visible")
+        check("field_column_copies_leaf_name", read_clipboard(page) == "birthday"
+              and "已复制字段名" in page.locator("locus-root .toast").inner_text(), read_clipboard(page))
         page.screenshot(path=str(SHOT / "table-after.png"), full_page=False)
         status_top = status.bounding_box()["y"]
         page.evaluate("() => { document.body.style.paddingBottom = '800px'; window.scrollBy(0, 30); }")
@@ -1060,6 +1068,21 @@ def main() -> int:
             copied_field = read_clipboard(page).strip()
             check("copied_field_path", copied_field == "data.activeUsers", copied_field)
             check("copied_field_toast", "已复制字段路径" in page.locator("locus-root .toast").inner_text(), "")
+            page.mouse.click(stat_box["x"] + stat_box["width"] / 2, stat_box["y"] + stat_box["height"] / 2, button="right")
+            name_btn = page.locator("locus-root .ctx button", has_text="复制字段名")
+            name_btn.wait_for(state="visible", timeout=4000)
+            nbox = name_btn.bounding_box()
+            page.evaluate(
+                """() => {
+                  const t = document.querySelector('locus-root')?.shadowRoot?.querySelector('.toast');
+                  if (t) t.hidden = true;
+                }"""
+            )
+            page.mouse.click(nbox["x"] + nbox["width"] / 2, nbox["y"] + nbox["height"] / 2)
+            page.locator("locus-root .toast").wait_for(state="visible", timeout=3000)
+            copied_name = read_clipboard(page).strip()
+            check("copied_field_name", copied_name == "activeUsers", copied_name)
+            check("copied_field_name_toast", "已复制字段名" in page.locator("locus-root .toast").inner_text(), "")
             set_field_mode(page, "card")
             page.mouse.click(24, 24)
             time.sleep(1.7)
