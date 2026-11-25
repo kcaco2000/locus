@@ -116,6 +116,12 @@ DISTRICTS = [
     {"code": "3306", "name": "绍兴市"},
     {"code": "3307", "name": "金华市"},
 ]
+for _rec in CHILD_PAGE:
+    _rec["idCard"] = _rec.pop("idNo")
+for _rec in CHILD_SEARCH:
+    if "idNo" in _rec:
+        _rec["idCard"] = _rec.pop("idNo")
+
 USER_INFO = {"nickname": "管理员", "city": "杭州市", "loginDate": "2022-04-14", "orgName": "杭州市妇幼保健院"}
 CHILD_STATS = {"firstScreen": 3, "reScreen": 1, "archived": 10}
 
