@@ -239,7 +239,7 @@ def exercise_field_display(context, page, check):
         popup_mode = popup.locator("#field-mode")
         popup.wait_for_function("() => !document.querySelector('#field-mode').disabled")
         check("field_mode_popup_default", popup_mode.input_value() == "card", popup_mode.input_value())
-        check("field_mode_popup_version", popup.locator("#version").inner_text() == "版本 1.8.0", "")
+        check("field_mode_popup_version", popup.locator("#version").inner_text() == "版本 1.9.0", "")
 
         popup_mode.select_option("off")
         wait_field_mode(page, "off")
@@ -364,6 +364,57 @@ def exercise_field_display(context, page, check):
         page.wait_for_timeout(200)
         covered_settled = region_boxes_cover_tables(page)
         check("field_column_regions_settled", covered_settled.get("ok"), str(covered_settled))
+        org_path = "data.records[].birthday"
+        narrowed = page.evaluate(
+            """(path) => {
+              const root = document.querySelector('locus-root').shadowRoot;
+              const style = document.createElement('style');
+              style.textContent = `.field-column-label[data-path="${path}"] { width: 36px !important; max-width: 36px !important; }`;
+              root.appendChild(style);
+              const label = [...root.querySelectorAll('.field-column-label')].find((el) => el.dataset.path === path);
+              if (!label) return { ok: false };
+              return {
+                ok: true,
+                truncated: label.scrollWidth > label.clientWidth + 1,
+                leaf: label.textContent,
+                title: label.title,
+                shown: label.innerText
+              };
+            }""",
+            org_path,
+        )
+        check("field_column_label_truncated", narrowed.get("ok") and narrowed.get("truncated")
+              and narrowed.get("leaf") == "birthday" and narrowed.get("title") == org_path, str(narrowed))
+        org_label = birthday_chip
+        panel_before = page.locator("locus-root").get_attribute("data-locus-panel")
+        page.evaluate("async () => { await navigator.clipboard.writeText('sentinel'); }")
+        move_to_center(page, org_label)
+        page.mouse.click(org_label.bounding_box()["x"] + 8, org_label.bounding_box()["y"] + 8)
+        page.wait_for_timeout(250)
+        check("field_column_label_click_does_nothing", read_clipboard(page) == "sentinel"
+              and page.locator("locus-root").get_attribute("data-locus-panel") == panel_before
+              and not page.locator("locus-root .panel").is_visible(), read_clipboard(page))
+        page.evaluate(
+            """() => {
+              const toast = document.querySelector('locus-root')?.shadowRoot?.querySelector('.toast');
+              if (toast) toast.hidden = true;
+            }"""
+        )
+        page.mouse.dblclick(org_label.bounding_box()["x"] + 8, org_label.bounding_box()["y"] + 8)
+        page.locator("locus-root .toast").wait_for(state="visible")
+        copied_label = read_clipboard(page).strip()
+        check("field_column_label_copies_full_path", copied_label == org_path
+              and "已复制字段路径" in page.locator("locus-root .toast").inner_text()
+              and page.evaluate("() => window.getSelection().toString()") == ""
+              and page.locator("locus-root").get_attribute("data-locus-panel") == panel_before
+              and not page.locator("locus-root .panel").is_visible(), copied_label)
+        page.screenshot(path=str(SHOT / "column-label-copy.png"), full_page=False)
+        page.evaluate(
+            """() => {
+              const toast = document.querySelector('locus-root')?.shadowRoot?.querySelector('.toast');
+              if (toast) toast.hidden = true;
+            }"""
+        )
         page.screenshot(path=str(SHOT / "column-header.png"), full_page=False)
         detail = page.locator("#detail-table")
         detail.scroll_into_view_if_needed()
@@ -415,6 +466,19 @@ def exercise_field_display(context, page, check):
         )
         check("field_column_vertical_labels", vertical.get("ok") and vertical.get("clear") and vertical.get("insideCell")
               and vertical.get("insideTable") and vertical.get("leaf") == "childName" and vertical.get("covered"), str(vertical))
+        page.mouse.dblclick(detail_label.bounding_box()["x"] + 8, detail_label.bounding_box()["y"] + 8)
+        page.locator("locus-root .toast").wait_for(state="visible")
+        copied_vertical = read_clipboard(page).strip()
+        check("field_column_vertical_label_copies_full_path", copied_vertical == detail_path
+              and "已复制字段路径" in page.locator("locus-root .toast").inner_text()
+              and page.evaluate("() => window.getSelection().toString()") == ""
+              and not page.locator("locus-root .panel").is_visible(), copied_vertical)
+        page.evaluate(
+            """() => {
+              const toast = document.querySelector('locus-root')?.shadowRoot?.querySelector('.toast');
+              if (toast) toast.hidden = true;
+            }"""
+        )
         page.set_viewport_size({"width": 1440, "height": 640})
         page.evaluate("() => document.querySelector('#detail-card').scrollIntoView({block:'start'})")
         page.screenshot(path=str(SHOT / "column-header-vertical.png"), full_page=False)
