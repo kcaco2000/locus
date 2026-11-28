@@ -244,7 +244,7 @@ def exercise_field_display(context, page, check):
         popup_mode = popup.locator("#field-mode")
         popup.wait_for_function("() => !document.querySelector('#field-mode').disabled")
         check("field_mode_popup_default", popup_mode.input_value() == "card", popup_mode.input_value())
-        check("field_mode_popup_version", popup.locator("#version").inner_text() == "版本 1.11.0", "")
+        check("field_mode_popup_version", popup.locator("#version").inner_text() == "版本 1.12.0", "")
 
         popup_mode.select_option("off")
         wait_field_mode(page, "off")
@@ -789,6 +789,50 @@ def exercise_url_rules(context, check) -> None:
     )
     row = demo.locator("locus-root .row").filter(has_text="/users?dept=lab&limit=3")
     check("rules_panel_list_truncated", row.count() >= 1, f"rows={row.count()}")
+    row.first.click()
+    demo.locator("locus-root button[data-act=copy-api]").wait_for()
+    detail_actions = demo.locator("locus-root .url-actions button").all_inner_texts()
+    shown_api = demo.locator("locus-root .urlbar .full-url").first.inner_text().strip()
+    check(
+        "copy_api_button_beside_address",
+        detail_actions[:2] == ["复制地址", "复制接口地址"] and shown_api == "/users?dept=lab&limit=3",
+        str(detail_actions) + " " + shown_api,
+    )
+    demo.evaluate(
+        """() => {
+          const toast = document.querySelector('locus-root')?.shadowRoot?.querySelector('.toast');
+          if (toast) toast.hidden = true;
+        }"""
+    )
+    bar_box = demo.locator("locus-root .urlbar").bounding_box()
+    check("copy_api_urlbar_visible", bool(bar_box and bar_box["width"] > 40), str(bar_box))
+    demo.screenshot(
+        path="/opt/cursor/artifacts/copy-api-address-buttons.png",
+        clip={
+            "x": bar_box["x"],
+            "y": bar_box["y"],
+            "width": bar_box["width"],
+            "height": bar_box["height"],
+        },
+    )
+    demo.locator("locus-root button[data-act=copy-api]").click()
+    demo.locator("locus-root .toast").wait_for(state="visible", timeout=3000)
+    copied_api = read_clipboard(demo).strip()
+    check(
+        "copy_api_truncated",
+        copied_api == "/users?dept=lab&limit=3" and "已复制接口地址" in demo.locator("locus-root .toast").inner_text(),
+        copied_api,
+    )
+    toast_box = demo.locator("locus-root .toast").bounding_box()
+    demo.screenshot(
+        path="/opt/cursor/artifacts/copy-api-address-toast.png",
+        clip={
+            "x": max(0, toast_box["x"] - 24),
+            "y": max(0, toast_box["y"] - 24),
+            "width": toast_box["width"] + 48,
+            "height": toast_box["height"] + 48,
+        },
+    )
     opt.close(run_before_unload=True)
     demo.close(run_before_unload=True)
 
@@ -1418,6 +1462,33 @@ def main() -> int:
                 timeout=3000,
             )
             check("selection_restored_after_filter", True, "")
+            address_actions = page.locator("locus-root .url-actions button").all_inner_texts()
+            shown_address = page.locator("locus-root .urlbar .full-url").first.inner_text().strip()
+            check(
+                "copy_api_button_when_untruncated",
+                address_actions[:2] == ["复制地址", "复制接口地址"] and shown_address.startswith("http://"),
+                str(address_actions) + " " + shown_address,
+            )
+            page.evaluate(
+                """() => {
+                  const toast = document.querySelector('locus-root')?.shadowRoot?.querySelector('.toast');
+                  if (toast) toast.hidden = true;
+                }"""
+            )
+            page.locator("locus-root button[data-act=copy-api]").click()
+            page.locator("locus-root .toast").wait_for(state="visible", timeout=3000)
+            copied_api = read_clipboard(page).strip()
+            check(
+                "copy_api_untruncated_matches_display",
+                copied_api == shown_address and "已复制接口地址" in page.locator("locus-root .toast").inner_text(),
+                copied_api,
+            )
+            page.evaluate(
+                """() => {
+                  const toast = document.querySelector('locus-root')?.shadowRoot?.querySelector('.toast');
+                  if (toast) toast.hidden = true;
+                }"""
+            )
             page.evaluate(
                 """() => {
                   const root = document.querySelector('locus-root')?.shadowRoot;
