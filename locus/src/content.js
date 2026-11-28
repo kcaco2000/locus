@@ -3271,7 +3271,6 @@
         '<div class="url-actions">' +
           '<button type="button" class="btn" data-act="copy-url" data-id="' + esc(rec.id) + '">复制地址</button>' +
           '<button type="button" class="btn" data-act="copy-api" data-id="' + esc(rec.id) + '">复制接口地址</button>' +
-          (shortened ? '<button type="button" class="btn" data-act="copy-full" data-id="' + esc(rec.id) + '">复制完整地址</button>' : "") +
         "</div>" +
       "</div>" +
       '<div class="detail-body">' +
@@ -3831,15 +3830,14 @@
           try { chrome.runtime.sendMessage({ type: "open-options" }, function () { void chrome.runtime.lastError; }); } catch (_) {}
           return;
         }
-        if (act === "copy-url" || act === "copy-full" || act === "copy-api") {
+        if (act === "copy-url" || act === "copy-api") {
           const id = btn.getAttribute("data-id") || state.selectedId;
           const rec = state.records.find(function (r) { return r.id === id; }) || null;
           if (!rec) { toast("没有可复制的请求"); return; }
           const full = rec.url || "";
           const shown = displayUrl(full);
-          if (act === "copy-full") copyText(full, "已复制完整地址");
-          else if (act === "copy-api") copyText(shown, "已复制接口地址");
-          else copyText(shown, "已复制请求地址");
+          if (act === "copy-api") copyText(shown, "已复制接口地址");
+          else copyText(full, "已复制请求地址");
           return;
         }
         if (act === "copy-params" || act === "copy-result") {
