@@ -1,6 +1,6 @@
 # Locus
 
-当前版本 **1.11.0**。
+当前版本 **1.12.0**。
 
 Locus 是一个从零编写的 Chrome 扩展（Manifest V3）。它会捕获当前页面发出的 `fetch` 与 `XMLHttpRequest` 调用，列出请求地址、方法、状态、耗时、请求头/体和响应体；并**自动把页面上的区域标注到对应的接口**。在已标注区域上右键，可以把该请求的地址、参数和结果复制出来。
 
@@ -35,7 +35,7 @@ Locus 是一个从零编写的 Chrome 扩展（Manifest V3）。它会捕获当�
   - 每条规则可以限定域名。空着则对所有网站生效
   - **保留查询参数**默认开启：截断结果自己不带 `?` 时，补上原地址的查询串。关掉后只留路径
   - 设置页可以粘贴 URL 立刻看到复制结果；写错的正则会标出错误
-  - 请求列表面板在规则命中时显示截断后的地址，悬停仍能看到完整 URL。详情里可以「复制地址」和「复制完整地址」
+  - 请求列表面板在规则命中时显示截断后的地址，悬停仍能看到完整 URL。详情里始终是两个按钮：「复制地址」复制完整 URL，提示「已复制请求地址」；「复制接口地址」复制列表里显示的截断地址，提示「已复制接口地址」。截断结果和完整地址相同时，两个按钮都会复制这条地址
 - **复制为 cURL / 导出 JSON / 清空**：在面板工具栏。cURL 始终使用完整 URL。
 
 扩展图标上的数字角标是当前标签页已捕获的请求条数。
@@ -79,7 +79,7 @@ python3 scripts/test_e2e.py
 
 单独验证区域匹配边界场景可运行 `python3 scripts/test_region_accuracy.py`。它覆盖旧标注清理、重复请求归属、独立查询区域、数字精度与标识符保护、拆分单位、延迟渲染和可见性变化；这些检查也包含在完整端到端测试中。新场景按具体请求 ID 和准确的区域元素评分，重复标注计为误标。
 
-脚本会启动演示服务、用 DevTools 协议把 `locus/` 作为未打包扩展加载，打开演示页，检查捕获与区域对应，验证右键菜单复制出的地址、参数、响应正文和字段路径，检查单击标注区域不会打开列表、双击才会打开，并检查字段卡片、列头文字下方的字段路径、分组表头、纵向键值表、整列高亮、底部状态栏、模式同步与缓存重扫，再在评测页上检查精确率 / 召回率。地址截断会先跑 `node scripts/test_url_rules.js`，再在设置页里用 `https://skcados-test.iktapp.com/adosadminfront/apis/dashboard/config/overview` 检查前缀、标记、正则、未命中和查询参数，然后在演示页上确认复制出的是截断地址、完整地址仍可复制。单独重算区域指标可以用 `python3 scripts/eval_regions.py`。截图和对比数字只写在本机的 `screenshots/`（例如 `column-header.png`、`column-header-vertical.png`、`region-dblclick.png`、`context-menu.png`、`number-fields.png`、`url-rules.png` 和 `eval-report.json`），该目录不纳入版本库。
+脚本会启动演示服务、用 DevTools 协议把 `locus/` 作为未打包扩展加载，打开演示页，检查捕获与区域对应，验证右键菜单复制出的地址、参数、响应正文和字段路径，检查单击标注区域不会打开列表、双击才会打开，并检查字段卡片、列头文字下方的字段路径、分组表头、纵向键值表、整列高亮、底部状态栏、模式同步与缓存重扫，再在评测页上检查精确率 / 召回率。地址截断会先跑 `node scripts/test_url_rules.js`，再在设置页里用 `https://skcados-test.iktapp.com/adosadminfront/apis/dashboard/config/overview` 检查前缀、标记、正则、未命中和查询参数，然后在演示页上确认右键菜单复制出的是截断地址、完整地址仍可复制，详情里「复制地址」复制完整 URL、「复制接口地址」复制截断地址。单独重算区域指标可以用 `python3 scripts/eval_regions.py`。截图和对比数字只写在本机的 `screenshots/`（例如 `column-header.png`、`column-header-vertical.png`、`region-dblclick.png`、`context-menu.png`、`number-fields.png`、`url-rules.png` 和 `eval-report.json`），该目录不纳入版本库。
 
 说明：从 Chrome 137 起，正式版 Google Chrome 会忽略 `--load-extension`。脚本改用 DevTools 协议的 `Extensions.loadUnpacked`（需 `--enable-unsafe-extension-debugging`）加载未打包扩展。若使用 Chrome for Testing 或未品牌化的 Chromium，仍可用 `--load-extension`。
 
