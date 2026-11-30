@@ -1,5 +1,5 @@
 /**
- * Locus service worker: per-tab record store, badge, and popup relay.
+ * Locus service worker: per-tab record store, badge, and toolbar-icon relay.
  */
 const MAX_RECORDS = 500;
 const tabRecords = new Map();
@@ -45,6 +45,18 @@ function sendToTab(tabId, message, frameId) {
   return chrome.tabs.sendMessage(tabId, message, opts).catch(() => null);
 }
 
+function isUninjectable(url) {
+  return !url || /^(chrome|chrome-extension|edge|about|devtools|chrome-search):/i.test(url);
+}
+
+function handleActionClick(tab) {
+  if (!tab || tab.id == null || isUninjectable(tab.url || "")) return;
+  sendToTab(tab.id, { type: "command", cmd: "toggle-panel" }, 0);
+}
+self.handleActionClick = handleActionClick;
+
+chrome.action.onClicked.addListener(handleActionClick);
+
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   try {
     const type = message && message.type;
@@ -52,6 +64,12 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
     if (type === "open-options") {
       chrome.runtime.openOptionsPage();
+      sendResponse({ ok: true });
+      return false;
+    }
+
+    if (type === "reload-extension") {
+      chrome.runtime.reload();
       sendResponse({ ok: true });
       return false;
     }

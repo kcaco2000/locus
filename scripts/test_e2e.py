@@ -114,6 +114,53 @@ def read_clipboard(page):
     )
 
 
+def extension_worker(context):
+    for sw in context.service_workers:
+        if "background.js" in (sw.url or ""):
+            return sw
+    if context.service_workers:
+        return context.service_workers[0]
+    raise RuntimeError("extension service worker is not running")
+
+
+def action_click(context, url=None):
+    return extension_worker(context).evaluate(
+        """async (overrideUrl) => {
+          const tabs = await chrome.tabs.query({});
+          const tab = tabs.find((item) => item.url && item.url.indexOf('127.0.0.1:8765') !== -1) || tabs[0];
+          if (!tab) return { ok: false, reason: 'no-tab' };
+          const target = overrideUrl ? { id: tab.id, url: overrideUrl } : tab;
+          handleActionClick(target);
+          return { ok: true, id: target.id, url: target.url };
+        }""",
+        url,
+    )
+
+
+def read_field_control(page):
+    panel = page.locator("locus-root .panel")
+    opened = False
+    if not panel.is_visible():
+        page.evaluate("() => window.postMessage({type:'__LOCUS_CMD_V1__', cmd:'set-panel', payload:true}, '*')")
+        opened = True
+    root = page.locator("locus-root [data-role=field-mode]")
+    root.wait_for()
+    value = root.get_attribute("data-value")
+    label = root.locator(".field-mode-value").inner_text().strip()
+    if opened:
+        page.evaluate("() => window.postMessage({type:'__LOCUS_CMD_V1__', cmd:'set-panel', payload:false}, '*')")
+        panel.wait_for(state="hidden")
+    return value, label
+
+
+def set_saved_field_mode(context, page, mode):
+    extension_worker(context).evaluate(
+        "(mode) => new Promise((resolve) => chrome.storage.local.set({ fieldMode: mode }, () => resolve(true)))",
+        mode,
+    )
+    wait_field_mode(page, mode)
+
+
 def set_field_mode(page, mode):
     panel = page.locator("locus-root .panel")
     already_open = panel.is_visible()
@@ -238,15 +285,11 @@ def exercise_field_display(context, page, check):
     page.evaluate("() => { document.body.style.paddingTop = ''; document.body.style.paddingBottom = ''; window.scrollTo(0, 0); }")
     page.set_viewport_size({"width": 1440, "height": 900})
 
-    popup = context.new_page()
     try:
-        popup.goto(f"chrome-extension://{context._ra_extension_id}/popup/popup.html")
-        popup_mode = popup.locator("#field-mode")
-        popup.wait_for_function("() => !document.querySelector('#field-mode').disabled")
-        check("field_mode_popup_default", popup_mode.input_value() == "card", popup_mode.input_value())
-        check("field_mode_popup_version", popup.locator("#version").inner_text() == "版本 1.12.0", "")
+        saved_value, saved_label = read_field_control(page)
+        check("field_mode_panel_shows_saved", saved_value == "card" and saved_label == "卡片", saved_value + " " + saved_label)
 
-        popup_mode.select_option("off")
+        set_saved_field_mode(context, page, "off")
         wait_field_mode(page, "off")
         page.bring_to_front()
         page.evaluate("() => window.postMessage({type:'__LOCUS_CMD_V1__', cmd:'set-annotate', payload:true}, '*')")
@@ -497,7 +540,13 @@ def exercise_field_display(context, page, check):
         )
         check("field_column_vertical_labels", vertical.get("ok") and vertical.get("clear") and vertical.get("insideCell")
               and vertical.get("insideTable") and vertical.get("leaf") == "childName" and vertical.get("covered"), str(vertical))
-        page.mouse.dblclick(detail_label.bounding_box()["x"] + 8, detail_label.bounding_box()["y"] + 8)
+        detail_box = None
+        for _ in range(8):
+            detail_box = detail_label.bounding_box()
+            if detail_box:
+                break
+            page.wait_for_timeout(50)
+        page.mouse.dblclick(detail_box["x"] + 8, detail_box["y"] + 8)
         page.locator("locus-root .toast").wait_for(state="visible")
         copied_vertical = read_clipboard(page).strip()
         check("field_column_vertical_label_copies_leaf", copied_vertical == "childName"
@@ -522,8 +571,8 @@ def exercise_field_display(context, page, check):
         page.mouse.move(16, 16)
         status.wait_for(state="detached")
         page.evaluate("() => window.scrollTo(0, 0)")
-        popup.wait_for_function("() => document.querySelector('#field-mode').value === 'column'")
-        check("field_mode_toolbar_syncs_popup", popup_mode.input_value() == "column", "")
+        shown_value, shown_label = read_field_control(page)
+        check("field_mode_panel_shows_column", shown_value == "column" and shown_label == "列头", shown_value + " " + shown_label)
 
         page.mouse.move(16, 16)
         move_to_center(page, header)
@@ -577,16 +626,14 @@ def exercise_field_display(context, page, check):
         page.evaluate("""() => {
             for (const cell of document.querySelectorAll('#main-body td')) cell.textContent = '前端替换值';
         }""")
-        popup_mode.select_option("card")
-        wait_field_mode(page, "card")
+        set_saved_field_mode(context, page, "card")
         page.evaluate("() => window.scrollTo(0, 0)")
         restored = page.locator("#main-body tr").first.locator("[data-k=birthday]").bounding_box()
         check("field_column_padding_restored", abs(restored["y"] - before["y"]) <= 3 and chips.count() == 0,
               f"before={before['y']} restored={restored['y']}")
         covered_off = region_boxes_cover_tables(page)
         check("field_column_regions_follow_restore", covered_off.get("ok"), str(covered_off))
-        popup_mode.select_option("column")
-        wait_field_mode(page, "column")
+        set_saved_field_mode(context, page, "column")
         check("field_mode_rescans_without_refetch", page.locator("locus-root").get_attribute("data-locus-count") == request_count, "")
         move_to_center(page, cell)
         check("field_mode_drops_stale_table_hits",
@@ -597,18 +644,14 @@ def exercise_field_display(context, page, check):
         page.wait_for_function("() => window.__tableLoaded === true")
         wait_field_mode(page, "column")
         check("field_mode_survives_reload", True, "")
-        popup_mode.select_option("card")
-        wait_field_mode(page, "card")
+        set_saved_field_mode(context, page, "card")
         context.service_workers[0].evaluate("() => chrome.storage.local.set({fieldMode:'badge'})")
         wait_field_mode(page, "column")
-        popup.wait_for_function("() => document.querySelector('#field-mode').value === 'column'")
-        check("field_mode_legacy_badge_becomes_column", popup_mode.input_value() == "column", "")
-        popup_mode.select_option("card")
-        wait_field_mode(page, "card")
+        legacy_value, legacy_label = read_field_control(page)
+        check("field_mode_legacy_badge_becomes_column", legacy_value == "column" and legacy_label == "列头", legacy_value + " " + legacy_label)
+        set_saved_field_mode(context, page, "card")
     finally:
-        # Chrome can delay page close events. Request closure without waiting;
-        # the persistent context owns final browser cleanup.
-        popup.close(run_before_unload=True)
+        pass
 
 
 EXAMPLE_URL = "https://skcados-test.iktapp.com/adosadminfront/apis/dashboard/config/overview"
@@ -963,20 +1006,65 @@ def main() -> int:
             check("field_mode_default_hides_cards", page.locator("locus-root .field-card").count() == 0, "")
             page.mouse.move(24, 24)
 
-            popup = context.new_page()
-            popup.goto(f"chrome-extension://{context._ra_extension_id}/popup/popup.html")
-            popup.wait_for_function("() => !document.querySelector('#field-mode').disabled")
-            check("field_mode_popup_default_off", popup.locator("#field-mode").input_value() == "off", popup.locator("#field-mode").input_value())
-            reload_box = popup.evaluate(
+            action_click(context)
+            page.wait_for_function(
+                "() => document.querySelector('locus-root')?.getAttribute('data-locus-panel') === '1'",
+                timeout=4000,
+            )
+            check("icon_click_opens_panel", page.locator("locus-root .panel").is_visible(), "")
+            action_click(context)
+            page.wait_for_function(
+                "() => document.querySelector('locus-root')?.getAttribute('data-locus-panel') === '0'",
+                timeout=4000,
+            )
+            check("icon_click_closes_panel", not page.locator("locus-root .panel").is_visible(), "")
+            action_click(context, "chrome://extensions")
+            page.wait_for_timeout(400)
+            check(
+                "icon_click_ignores_restricted_page",
+                page.locator("locus-root").get_attribute("data-locus-panel") == "0",
+                page.locator("locus-root").get_attribute("data-locus-panel") or "",
+            )
+            action_click(context)
+            page.locator("locus-root .toolrow").wait_for()
+            page.locator("locus-root [data-role=version]").wait_for()
+            check(
+                "panel_footer_version",
+                page.locator("locus-root [data-role=version]").inner_text().strip() == "版本 1.13.0",
+                page.locator("locus-root [data-role=version]").inner_text(),
+            )
+            check(
+                "field_mode_panel_default_off",
+                page.locator("locus-root [data-role=field-mode]").get_attribute("data-value") == "off"
+                and page.locator("locus-root [data-role=field-mode] .field-mode-value").inner_text().strip() == "关闭",
+                page.locator("locus-root [data-role=field-mode]").get_attribute("data-value") or "",
+            )
+            annotate_root = page.locator("locus-root [data-role=annotate-mode]")
+            check(
+                "annotate_dropdown_default_off",
+                annotate_root.get_attribute("data-value") == "off"
+                and annotate_root.locator(".field-mode-value").inner_text().strip() == "关闭"
+                and page.locator("locus-root [data-act=annotate]").count() == 0,
+                annotate_root.get_attribute("data-value") or "",
+            )
+            reload_box = page.evaluate(
                 """() => {
-                  const btn = document.getElementById('reload');
-                  const ver = document.getElementById('version');
+                  const root = document.querySelector('locus-root').shadowRoot;
+                  const btn = root.querySelector('.reload');
+                  const ver = root.querySelector('[data-role=version]');
+                  const panel = root.querySelector('.panel');
                   const b = btn.getBoundingClientRect();
                   const v = ver.getBoundingClientRect();
+                  const p = panel.getBoundingClientRect();
                   const style = getComputedStyle(btn);
                   let focusRing = '';
-                  for (const sheet of document.styleSheets) {
-                    for (const rule of sheet.cssRules) {
+                  const sheets = [];
+                  if (root.querySelector('style')?.sheet) sheets.push(root.querySelector('style').sheet);
+                  for (const sheet of root.styleSheets || []) sheets.push(sheet);
+                  for (const sheet of sheets) {
+                    let rules = [];
+                    try { rules = [...sheet.cssRules]; } catch (err) { continue; }
+                    for (const rule of rules) {
                       if (rule.selectorText === '.reload:focus-visible' && rule.style.outline) focusRing = rule.style.outline;
                     }
                   }
@@ -985,6 +1073,7 @@ def main() -> int:
                     border: style.borderTopWidth, borderStyle: style.borderTopStyle,
                     leftOfVersion: b.right <= v.left + 0.5,
                     centered: Math.abs((b.top + b.height / 2) - (v.top + v.height / 2)) <= 1,
+                    clearsResize: b.left >= p.left + 24 && v.right <= p.right - 24,
                     title: btn.getAttribute('title'),
                     label: btn.getAttribute('aria-label'),
                     svg: btn.querySelector('svg')?.getBoundingClientRect().width || 0,
@@ -993,49 +1082,113 @@ def main() -> int:
                 }"""
             )
             check(
-                "popup_reload_layout",
+                "panel_reload_layout",
                 abs(reload_box["w"] - 28) <= 0.5 and abs(reload_box["h"] - 28) <= 0.5
                 and reload_box["radius"] == "7px" and abs(float(reload_box["border"].replace("px", "")) - 1) <= 0.2
                 and reload_box["borderStyle"] == "solid"
-                and reload_box["leftOfVersion"] and reload_box["centered"]
+                and reload_box["leftOfVersion"] and reload_box["centered"] and reload_box["clearsResize"]
                 and reload_box["title"] == "重新加载插件" and reload_box["label"] == "重新加载插件"
                 and abs(reload_box["svg"] - 14) <= 0.5 and "2px" in reload_box["focusRing"],
                 str(reload_box),
             )
-            popup.locator("body").screenshot(path="/opt/cursor/artifacts/popup-footer.png")
-            popup.locator("#reload").hover()
-            popup.locator("#reload .tip").wait_for(state="visible")
-            hover_color = popup.evaluate("() => getComputedStyle(document.getElementById('reload')).color")
+            page.mouse.move(24, 24)
+            page.wait_for_timeout(150)
+            tool_box = page.locator("locus-root .toolrow").bounding_box()
+            page.screenshot(
+                path="/opt/cursor/artifacts/toolbar-annotate-closed.png",
+                clip={
+                    "x": max(0, tool_box["x"] - 8),
+                    "y": max(0, tool_box["y"] - 8),
+                    "width": tool_box["width"] + 16,
+                    "height": tool_box["height"] + 16,
+                },
+            )
+            annotate_root.locator(".field-mode-trigger").click()
+            annotate_menu = annotate_root.locator(".field-mode-menu")
+            annotate_menu.wait_for(state="visible")
+            menu_labels = annotate_menu.locator("button").all_inner_texts()
+            menu_style = page.evaluate(
+                """() => {
+                  const menu = document.querySelector('locus-root').shadowRoot.querySelector('[data-role=annotate-mode] .field-mode-menu');
+                  const style = getComputedStyle(menu);
+                  const selected = menu.querySelector('[aria-selected="true"]')?.textContent || '';
+                  return { bg: style.backgroundColor, selected };
+                }"""
+            )
             check(
-                "popup_reload_tooltip",
-                popup.locator("#reload .tip").inner_text() == "重新加载插件" and hover_color == "rgb(232, 98, 12)",
+                "annotate_menu_options",
+                menu_labels == ["关闭", "开启"] and menu_style["selected"] == "关闭" and menu_style["bg"] == "rgb(20, 22, 28)",
+                str(menu_labels) + " " + str(menu_style),
+            )
+            menu_box = annotate_menu.bounding_box()
+            page.screenshot(
+                path="/opt/cursor/artifacts/toolbar-annotate-menu.png",
+                clip={
+                    "x": max(0, tool_box["x"] - 8),
+                    "y": max(0, tool_box["y"] - 8),
+                    "width": max(tool_box["width"], menu_box["x"] + menu_box["width"] - tool_box["x"]) + 16,
+                    "height": menu_box["y"] + menu_box["height"] - tool_box["y"] + 24,
+                },
+            )
+            annotate_menu.locator("[data-value=on]").click()
+            page.wait_for_function(
+                "() => document.querySelector('locus-root')?.getAttribute('data-locus-annotate') === '1'",
+                timeout=3000,
+            )
+            check(
+                "annotate_menu_turns_on",
+                annotate_root.get_attribute("data-value") == "on"
+                and annotate_root.locator(".field-mode-value").inner_text().strip() == "开启",
+                annotate_root.inner_text(),
+            )
+            annotate_root.locator(".field-mode-trigger").click()
+            annotate_menu.locator("[data-value=off]").click()
+            page.wait_for_function(
+                "() => document.querySelector('locus-root')?.getAttribute('data-locus-annotate') === '0'",
+                timeout=3000,
+            )
+            panel_box = page.locator("locus-root .panel").bounding_box()
+            page.screenshot(
+                path="/opt/cursor/artifacts/panel-footer.png",
+                clip={
+                    "x": max(0, panel_box["x"]),
+                    "y": max(0, panel_box["y"]),
+                    "width": panel_box["width"],
+                    "height": panel_box["height"],
+                },
+            )
+            page.locator("locus-root .reload").hover()
+            page.locator("locus-root .reload .tip").wait_for(state="visible")
+            hover_color = page.evaluate(
+                """() => getComputedStyle(document.querySelector('locus-root').shadowRoot.querySelector('.reload')).color"""
+            )
+            check(
+                "panel_reload_tooltip",
+                page.locator("locus-root .reload .tip").inner_text() == "重新加载插件" and hover_color == "rgb(232, 98, 12)",
                 hover_color,
             )
-            cdp = popup.context.new_cdp_session(popup)
-            cdp.send("DOM.enable")
-            cdp.send("CSS.enable")
-            root_id = cdp.send("DOM.getDocument")["root"]["nodeId"]
-            reload_id = cdp.send("DOM.querySelector", {"nodeId": root_id, "selector": "#reload"})["nodeId"]
-            cdp.send("CSS.forcePseudoState", {"nodeId": reload_id, "forcedPseudoClasses": ["hover"]})
-            popup.locator("body").screenshot(path="/opt/cursor/artifacts/popup-reload-tooltip.png")
-            cdp.send("CSS.forcePseudoState", {"nodeId": reload_id, "forcedPseudoClasses": []})
-            stubbed = popup.evaluate(
+            page.mouse.move(24, 24)
+            stubbed = extension_worker(context).evaluate(
                 """() => {
-                  window.__reloadCalls = 0;
+                  self.__reloadCalls = 0;
                   try {
-                    chrome.runtime.reload = () => { window.__reloadCalls += 1; };
+                    chrome.runtime.reload = () => { self.__reloadCalls += 1; };
+                    return 'ok';
                   } catch (err) {
                     return 'stub-failed:' + err;
                   }
-                  return 'ok';
                 }"""
             )
-            check("popup_reload_stubbed", stubbed == "ok", stubbed)
+            check("panel_reload_stubbed", stubbed == "ok", stubbed)
             if stubbed == "ok":
-                popup.locator("#reload").click()
-                popup.wait_for_function("() => window.__reloadCalls === 1")
-                check("popup_reload_calls_runtime", popup.evaluate("() => window.__reloadCalls") == 1, "")
-            popup.close()
+                page.locator("locus-root [data-act=reload]").click()
+                reload_calls = 0
+                for _ in range(30):
+                    reload_calls = extension_worker(context).evaluate("() => self.__reloadCalls || 0")
+                    if reload_calls == 1:
+                        break
+                    time.sleep(0.05)
+                check("panel_reload_calls_runtime", reload_calls == 1, str(reload_calls))
 
             page.evaluate("() => window.postMessage({type:'__LOCUS_CMD_V1__', cmd:'set-panel', payload:true}, '*')")
             page.locator("locus-root .toolrow").wait_for()
@@ -1043,7 +1196,7 @@ def main() -> int:
                 """() => {
                   const root = document.querySelector('locus-root').shadowRoot;
                   const tool = root.querySelector('.toolrow');
-                  const trigger = tool.querySelector('.field-mode-trigger');
+                  const trigger = tool.querySelector('[data-role=field-mode] .field-mode-trigger');
                   const icon = tool.querySelector('.icon-btn');
                   const tab = tool.querySelector('.tabs button');
                   const tr = trigger.getBoundingClientRect();
@@ -1087,14 +1240,14 @@ def main() -> int:
                     "height": tool_box["height"] + 16,
                 },
             )
-            trigger = page.locator("locus-root .field-mode-trigger")
+            trigger = page.locator("locus-root [data-role=field-mode] .field-mode-trigger")
             trigger.focus()
             trigger.press("ArrowDown")
-            menu = page.locator("locus-root .field-mode-menu")
+            menu = page.locator("locus-root [data-role=field-mode] .field-mode-menu")
             menu.wait_for(state="visible")
             menu_style = page.evaluate(
                 """() => {
-                  const menu = document.querySelector('locus-root').shadowRoot.querySelector('.field-mode-menu');
+                  const menu = document.querySelector('locus-root').shadowRoot.querySelector('[data-role=field-mode] .field-mode-menu');
                   const style = getComputedStyle(menu);
                   return { bg: style.backgroundColor, color: style.color, native: !!menu.querySelector('select, option') };
                 }"""
@@ -1118,7 +1271,7 @@ def main() -> int:
             page.locator("locus-root [data-role=field-option][data-value=card]").click()
             wait_field_mode(page, "card")
             check("field_mode_toolbar_sets_card", page.locator("locus-root [data-role=field-mode]").get_attribute("data-value") == "card", "")
-            page.locator("locus-root .field-mode-trigger").click()
+            page.locator("locus-root [data-role=field-mode] .field-mode-trigger").click()
             page.locator("locus-root [data-role=field-option][data-value=off]").click()
             wait_field_mode(page, "off")
             page.evaluate("() => window.postMessage({type:'__LOCUS_CMD_V1__', cmd:'set-panel', payload:false}, '*')")

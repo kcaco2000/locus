@@ -8,7 +8,7 @@ Locus 是一个 Chrome Manifest V3 扩展，用于捕获当前页面的 `fetch` 
 - `locus/src/inject.js` 在 MAIN world 的 `document_start` 挂钩 `fetch` 和 XHR，通过 `window.postMessage` 发送捕获记录。修改挂钩时，保留页面原有的响应、响应流和异常行为。
 - `locus/src/content.js` 在 ISOLATED world 接收记录、匹配 DOM，并通过 Shadow DOM 渲染标注、请求面板和右键菜单。修改页面扫描时，继续跳过扩展自身的节点，并保留扫描上限。
 - `locus/background.js` 是 service worker，维护每个标签页的内存记录和角标，把弹窗指令转发给内容脚本。改动消息格式时，同步检查发送端和接收端。
-- `locus/popup/` 是工具栏弹窗。`locus/options/` 是地址截断设置页。设置预览和内容脚本共用 `locus/src/url-rules.js`，规则通过 `chrome.storage.sync` 保存。
+- `locus/options/` 是地址截断设置页。设置预览和内容脚本共用 `locus/src/url-rules.js`，规则通过 `chrome.storage.sync` 保存。点击工具栏图标会打开或关闭当前页的请求面板；区域标注、字段显示、重新加载和版本都在面板里。
 
 ## 开发与验证
 

@@ -1637,6 +1637,28 @@
 }
 .field-mode-menu button[aria-selected="true"] { background: var(--raised); color: var(--ink); }
 .sep { width: 1px; height: 16px; background: var(--line); margin: 0 4px; flex: none; align-self: center; }
+.panel-foot {
+  flex: none; display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 6px 28px 6px 36px; border-top: 1px solid var(--line); background: var(--raised);
+  color: var(--muted); font-size: 11px;
+}
+.reload {
+  position: relative; flex: none; width: 28px; height: 28px; padding: 0; border-radius: 7px;
+  border: 1px solid rgba(255,255,255,.12); background: transparent; color: #a39e93;
+  display: inline-flex; align-items: center; justify-content: center; cursor: pointer;
+  appearance: none; font: inherit;
+}
+.reload svg { display: block; }
+.reload:hover { color: #e8620c; background: rgba(255,255,255,.08); }
+.reload:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.reload .tip {
+  display: none; position: absolute; left: 0; bottom: calc(100% + 6px); z-index: 4;
+  padding: 3px 6px; border-radius: 6px; background: var(--sunken); color: var(--ink);
+  border: 1px solid rgba(255,255,255,.12); font-size: 11px; line-height: 1.3;
+  white-space: nowrap; pointer-events: none;
+  box-shadow: 0 8px 18px rgba(0,0,0,.45);
+}
+.reload:hover .tip, .reload:focus-visible .tip { display: block; }
 .body { flex: 1; min-height: 0; display: flex; flex-direction: row; align-items: stretch; background: var(--surface); }
 .list-col { flex: 0 0 calc((100% - 6px) * var(--list-ratio)); min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 .list, .stats { flex: 1; min-height: 0; overflow: auto; }
@@ -3457,7 +3479,6 @@
   function panelSkeleton() {
     const icons = {
       close: icon('<path d="M7 7l10 10M17 7L7 17"/>'),
-      region: icon('<rect x="4.5" y="4.5" width="15" height="15" rx="2.5"/><path d="M4.5 10h15M10 4.5v15"/>'),
       rules: icon('<path d="M4 8h16M4 16h16"/><circle cx="9" cy="8" r="2.1"/><circle cx="15" cy="16" r="2.1"/>'),
       curl: icon('<path d="M5 8l5 4-5 4M12 18h7"/>'),
       export: icon('<path d="M12 4v10M8 10l4 4 4-4M5 20h14"/>'),
@@ -3492,7 +3513,16 @@
       '<div class="toolrow">' +
         '<div class="tabs"><button type="button" data-view="list" class="on">列表</button><button type="button" data-view="stats">统计</button></div>' +
         '<div class="actions">' +
-          tipBtn("annotate", "区域标注", icons.region) +
+          '<div class="field-mode" data-role="annotate-mode" data-value="off">' +
+            '<button type="button" class="field-mode-trigger" aria-haspopup="listbox" aria-expanded="false" aria-controls="locus-annotate-menu" aria-label="区域标注，当前关闭">' +
+              '<span class="field-mode-k">区域标注</span><span class="field-mode-value">关闭</span>' +
+              '<svg class="chevron" viewBox="0 0 24 24" width="12" height="12" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>' +
+            "</button>" +
+            '<div class="field-mode-menu" id="locus-annotate-menu" role="listbox" aria-label="区域标注" hidden>' +
+              '<button type="button" role="option" data-role="annotate-option" data-value="off" aria-selected="true">关闭</button>' +
+              '<button type="button" role="option" data-role="annotate-option" data-value="on" aria-selected="false">开启</button>' +
+            "</div>" +
+          "</div>" +
           '<div class="field-mode" data-role="field-mode" data-value="off">' +
             '<button type="button" class="field-mode-trigger" aria-haspopup="listbox" aria-expanded="false" aria-controls="locus-field-menu" aria-label="字段显示，当前关闭">' +
               '<span class="field-mode-k">字段显示</span><span class="field-mode-value">关闭</span>' +
@@ -3517,6 +3547,16 @@
         '<div class="details" data-role="details"></div>' +
         '<div class="stats" data-role="stats" hidden></div>' +
       "</div>" +
+      '<footer class="panel-foot">' +
+        '<button type="button" class="reload" data-act="reload" title="重新加载插件" aria-label="重新加载插件">' +
+          '<svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' +
+            '<path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/>' +
+            '<path d="M21 3v5h-5"/>' +
+          "</svg>" +
+          '<span class="tip" aria-hidden="true">重新加载插件</span>' +
+        "</button>" +
+        '<span data-role="version"></span>' +
+      "</footer>" +
       '<div class="resize" data-role="resize" data-edge="left" title="拖动调整大小"></div>' +
       '<div class="resize" data-role="resize" data-edge="right" title="拖动调整大小"></div>'
     );
@@ -3639,6 +3679,12 @@
     if (!isTop) return;
     const panel = shadow().querySelector(".panel");
     panel.innerHTML = panelSkeleton();
+    const versionEl = panel.querySelector("[data-role=version]");
+    if (versionEl) {
+      let version = "";
+      try { version = chrome.runtime.getManifest().version || ""; } catch (_) {}
+      versionEl.textContent = version ? "版本 " + version : "";
+    }
     bindActionHints(panel);
     state.uiBound = true;
 
@@ -3753,39 +3799,58 @@
       else renderPanel(false);
     });
     const fieldRoot = panel.querySelector("[data-role=field-mode]");
-    fieldRoot.addEventListener("keydown", function (e) {
-      const trigger = fieldRoot.querySelector(".field-mode-trigger");
-      const options = [...fieldRoot.querySelectorAll("[data-role=field-option]")];
-      const open = trigger.getAttribute("aria-expanded") === "true";
-      if (e.key === "Escape" && open) {
+    const annotateRoot = panel.querySelector("[data-role=annotate-mode]");
+    function bindMenuKeys(root, optionRole, setOpen) {
+      root.addEventListener("keydown", function (e) {
+        const trigger = root.querySelector(".field-mode-trigger");
+        const options = [...root.querySelectorAll("[data-role=" + optionRole + "]")];
+        const open = trigger.getAttribute("aria-expanded") === "true";
+        if (e.key === "Escape" && open) {
+          e.preventDefault();
+          setOpen(false);
+          trigger.focus();
+          return;
+        }
+        if (e.key === "Tab" && open) {
+          setOpen(false);
+          return;
+        }
+        if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+        if (e.target !== trigger && options.indexOf(e.target) === -1) return;
         e.preventDefault();
-        setFieldMenuOpen(false);
-        trigger.focus();
-        return;
-      }
-      if (e.key === "Tab" && open) {
-        setFieldMenuOpen(false);
-        return;
-      }
-      if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
-      if (e.target !== trigger && options.indexOf(e.target) === -1) return;
-      e.preventDefault();
-      if (!open) setFieldMenuOpen(true);
-      const selected = options.findIndex(function (opt) { return opt.getAttribute("aria-selected") === "true"; });
-      const from = options.indexOf(e.target);
-      const start = from >= 0 ? from : (selected >= 0 ? selected : 0);
-      const dest = !open || from < 0
-        ? options[e.key === "ArrowUp" ? (start - 1 + options.length) % options.length : start]
-        : options[(start + (e.key === "ArrowDown" ? 1 : -1) + options.length) % options.length];
-      dest.focus();
-    });
+        if (!open) setOpen(true);
+        const selected = options.findIndex(function (opt) { return opt.getAttribute("aria-selected") === "true"; });
+        const from = options.indexOf(e.target);
+        const start = from >= 0 ? from : (selected >= 0 ? selected : 0);
+        const dest = !open || from < 0
+          ? options[e.key === "ArrowUp" ? (start - 1 + options.length) % options.length : start]
+          : options[(start + (e.key === "ArrowDown" ? 1 : -1) + options.length) % options.length];
+        dest.focus();
+      });
+    }
+    bindMenuKeys(fieldRoot, "field-option", setFieldMenuOpen);
+    bindMenuKeys(annotateRoot, "annotate-option", setAnnotateMenuOpen);
     document.addEventListener("pointerdown", function (e) {
-      if (!fieldRoot.querySelector(".field-mode-menu") || fieldRoot.querySelector(".field-mode-menu").hidden) return;
       const path = e.composedPath ? e.composedPath() : [];
-      if (path.indexOf(fieldRoot) === -1) setFieldMenuOpen(false);
+      if (fieldRoot.querySelector(".field-mode-menu") && !fieldRoot.querySelector(".field-mode-menu").hidden && path.indexOf(fieldRoot) === -1) {
+        setFieldMenuOpen(false);
+      }
+      if (annotateRoot.querySelector(".field-mode-menu") && !annotateRoot.querySelector(".field-mode-menu").hidden && path.indexOf(annotateRoot) === -1) {
+        setAnnotateMenuOpen(false);
+      }
     }, true);
 
     panel.addEventListener("click", function (e) {
+      const annotateOpt = e.target.closest("[data-role=annotate-option]");
+      if (annotateOpt && annotateRoot.contains(annotateOpt)) {
+        chooseAnnotate(annotateOpt.dataset.value);
+        return;
+      }
+      const annotateTrigger = e.target.closest(".field-mode-trigger");
+      if (annotateTrigger && annotateRoot.contains(annotateTrigger)) {
+        setAnnotateMenuOpen(annotateTrigger.getAttribute("aria-expanded") !== "true");
+        return;
+      }
       const fieldOpt = e.target.closest("[data-role=field-option]");
       if (fieldOpt && fieldRoot.contains(fieldOpt)) {
         chooseFieldMode(fieldOpt.dataset.value);
@@ -3825,7 +3890,10 @@
           return;
         }
         if (act === "close") { setPanel(false); return; }
-        if (act === "annotate") { setAnnotate(!state.annotateOn); return; }
+        if (act === "reload") {
+          try { chrome.runtime.sendMessage({ type: "reload-extension" }, function () { void chrome.runtime.lastError; }); } catch (_) {}
+          return;
+        }
         if (act === "rules") {
           try { chrome.runtime.sendMessage({ type: "open-options" }, function () { void chrome.runtime.lastError; }); } catch (_) {}
           return;
@@ -3914,7 +3982,7 @@
     shadow().querySelectorAll(".tabs button").forEach(function (b) {
       b.classList.toggle("on", b.dataset.view === state.view);
     });
-    panel.querySelector('[data-act="annotate"]').classList.toggle("on", state.annotateOn);
+    syncAnnotateControl(panel);
     syncFieldModeControl(panel);
 
     const search = shadow().querySelector("[data-role=search]");
@@ -4329,8 +4397,8 @@
     return "关闭";
   }
 
-  function setFieldMenuOpen(open) {
-    const root = shadow().querySelector("[data-role=field-mode]");
+  function setNamedMenuOpen(role, open) {
+    const root = shadow().querySelector("[data-role=" + role + "]");
     if (!root) return;
     const menu = root.querySelector(".field-mode-menu");
     const trigger = root.querySelector(".field-mode-trigger");
@@ -4338,6 +4406,40 @@
     menu.hidden = !open;
     trigger.setAttribute("aria-expanded", open ? "true" : "false");
     root.classList.toggle("open", !!open);
+  }
+
+  function setFieldMenuOpen(open) {
+    if (open) setNamedMenuOpen("annotate-mode", false);
+    setNamedMenuOpen("field-mode", open);
+  }
+
+  function setAnnotateMenuOpen(open) {
+    if (open) setNamedMenuOpen("field-mode", false);
+    setNamedMenuOpen("annotate-mode", open);
+  }
+
+  function syncAnnotateControl(panel) {
+    const root = panel && panel.querySelector("[data-role=annotate-mode]");
+    if (!root) return;
+    const label = state.annotateOn ? "开启" : "关闭";
+    const value = state.annotateOn ? "on" : "off";
+    root.dataset.value = value;
+    const shown = root.querySelector(".field-mode-value");
+    if (shown) shown.textContent = label;
+    const trigger = root.querySelector(".field-mode-trigger");
+    if (trigger) trigger.setAttribute("aria-label", "区域标注，当前" + label);
+    root.querySelectorAll("[data-role=annotate-option]").forEach(function (opt) {
+      opt.setAttribute("aria-selected", opt.dataset.value === value ? "true" : "false");
+    });
+  }
+
+  function chooseAnnotate(value) {
+    setAnnotateMenuOpen(false);
+    const on = value === "on";
+    if (on === state.annotateOn) return;
+    const trigger = shadow().querySelector("[data-role=annotate-mode] .field-mode-trigger");
+    if (trigger) trigger.focus();
+    setAnnotate(on);
   }
 
   function syncFieldModeControl(panel) {
@@ -4357,7 +4459,7 @@
   function chooseFieldMode(mode) {
     setFieldMenuOpen(false);
     if (!mode || mode === state.fieldMode) return;
-    const trigger = shadow().querySelector(".field-mode-trigger");
+    const trigger = shadow().querySelector("[data-role=field-mode] .field-mode-trigger");
     if (trigger) trigger.focus();
     LocusFieldMode.set(mode).catch(function () {
       toast("字段显示设置保存失败");
