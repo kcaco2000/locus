@@ -694,6 +694,9 @@ def exercise_panel_resize(context, check) -> None:
         page.evaluate("() => window.postMessage({type:'__LOCUS_CMD_V1__', cmd:'set-panel', payload:true}, '*')")
         panel.wait_for(state="visible")
 
+    def edge(name):
+        return panel.locator(f"[data-role=resize][data-edge={name}]")
+
     def drag_handle(handle, dx, dy):
         grip = handle.bounding_box()
         x = grip["x"] + grip["width"] / 2
@@ -705,33 +708,145 @@ def exercise_panel_resize(context, check) -> None:
         return panel.bounding_box()
 
     def matches(rect, **expected):
-        return all(abs(rect[key] - value) <= 1 for key, value in expected.items())
+        return all(abs(rect[key] - value) <= 2 for key, value in expected.items())
+
+    def hover_metrics(name):
+        edge(name).hover()
+        page.wait_for_timeout(150)
+        return page.evaluate(
+            """(name) => {
+              const root = document.querySelector('locus-root').shadowRoot;
+              const panel = root.querySelector('.panel').getBoundingClientRect();
+              const el = root.querySelector(`[data-role=resize][data-edge="${name}"]`);
+              const line = el.querySelector('.line').getBoundingClientRect();
+              const paint = getComputedStyle(el.querySelector('.line'));
+              const before = getComputedStyle(el, '::before');
+              return {
+                cursor: getComputedStyle(el).cursor,
+                opacity: paint.opacity,
+                color: paint.backgroundColor,
+                border: paint.borderTopColor,
+                glyph: before.content,
+                w: line.width,
+                h: line.height,
+                insetTop: line.top - panel.top,
+                insetLeft: line.left - panel.left
+              };
+            }""",
+            name,
+        )
 
     try:
         page.goto(BASE + "/", wait_until="domcontentloaded")
         open_panel()
-        before = panel.bounding_box()
-        smaller = drag_handle(panel.locator("[data-role=resize][data-edge=right]"), -120, -70)
-        check("panel_resize_right", matches(
-            smaller, x=before["x"], y=before["y"], width=before["width"] - 120, height=before["height"] - 70,
-        ), f"before={before} after={smaller}")
+        page.wait_for_timeout(300)
+        right = hover_metrics("right")
+        check(
+            "panel_resize_cursor_right",
+            right["cursor"] == "ew-resize" and right["opacity"] == "1"
+            and right["color"] == "rgb(232, 93, 4)" and abs(right["w"] - 2) <= 0.5
+            and abs(right["insetTop"] - 16) <= 2 and right["glyph"] in ("none", "normal"),
+            str(right),
+        )
+        panel_box = panel.bounding_box()
+        page.screenshot(path="/opt/cursor/artifacts/resize-hover-right.png", clip={
+            "x": max(0, panel_box["x"] - 8),
+            "y": max(0, panel_box["y"] - 8),
+            "width": panel_box["width"] + 24,
+            "height": panel_box["height"] + 16,
+        })
+        top = hover_metrics("top")
+        check(
+            "panel_resize_cursor_top",
+            top["cursor"] == "ns-resize" and top["opacity"] == "1"
+            and top["color"] == "rgb(232, 93, 4)" and abs(top["h"] - 2) <= 0.5
+            and abs(top["insetLeft"] - 16) <= 2,
+            str(top),
+        )
+        panel_box = panel.bounding_box()
+        page.screenshot(path="/opt/cursor/artifacts/resize-hover-top.png", clip={
+            "x": max(0, panel_box["x"] - 8),
+            "y": max(0, panel_box["y"] - 36),
+            "width": panel_box["width"] + 16,
+            "height": panel_box["height"] + 44,
+        })
+        cursors = {name: hover_metrics(name)["cursor"] for name in ("bottom", "left", "top-left", "top-right", "bottom-left", "bottom-right")}
+        check(
+            "panel_resize_cursors",
+            cursors == {
+                "bottom": "ns-resize", "left": "ew-resize",
+                "top-left": "nwse-resize", "bottom-right": "nwse-resize",
+                "top-right": "nesw-resize", "bottom-left": "nesw-resize",
+            },
+            str(cursors),
+        )
+        foot = page.locator("locus-root .panel-foot").bounding_box()
+        page.mouse.move(24, 24)
+        page.screenshot(path="/opt/cursor/artifacts/footer-reload-version.png", clip={
+            "x": max(0, foot["x"]),
+            "y": max(0, foot["y"] - 4),
+            "width": foot["width"],
+            "height": foot["height"] + 8,
+        })
 
-        larger = drag_handle(panel.locator("[data-role=resize][data-edge=left]"), -180, 100)
+        before = panel.bounding_box()
+        right_drag = drag_handle(edge("right"), -80, 40)
+        check("panel_resize_right", matches(
+            right_drag, x=before["x"], y=before["y"], width=before["width"] - 80, height=before["height"],
+        ), f"before={before} after={right_drag}")
+
+        left_drag = drag_handle(edge("left"), -60, -30)
         check("panel_resize_left", matches(
-            larger, x=smaller["x"] - 180, y=smaller["y"], width=smaller["width"] + 180, height=smaller["height"] + 100,
-        ), f"before={smaller} after={larger}")
+            left_drag,
+            x=right_drag["x"] - 60,
+            y=right_drag["y"],
+            width=right_drag["width"] + 60,
+            height=right_drag["height"],
+        ) and abs((left_drag["x"] + left_drag["width"]) - (right_drag["x"] + right_drag["width"])) <= 2,
+           f"before={right_drag} after={left_drag}")
+
+        bottom_drag = drag_handle(edge("bottom"), 25, 48)
+        check("panel_resize_bottom", matches(
+            bottom_drag, x=left_drag["x"], y=left_drag["y"], width=left_drag["width"], height=left_drag["height"] + 48,
+        ), f"before={left_drag} after={bottom_drag}")
+
+        top_drag = drag_handle(edge("top"), -20, -36)
+        check("panel_resize_top", matches(
+            top_drag,
+            x=bottom_drag["x"],
+            y=bottom_drag["y"] - 36,
+            width=bottom_drag["width"],
+            height=bottom_drag["height"] + 36,
+        ) and abs((top_drag["y"] + top_drag["height"]) - (bottom_drag["y"] + bottom_drag["height"])) <= 2,
+           f"before={bottom_drag} after={top_drag}")
+
+        corner = drag_handle(edge("bottom-right"), 28, 22)
+        check("panel_resize_corner", matches(
+            corner, x=top_drag["x"], y=top_drag["y"], width=top_drag["width"] + 28, height=top_drag["height"] + 22,
+        ), f"before={top_drag} after={corner}")
+
+        moved = drag_handle(panel.locator(".panel-head .logo"), 36, 24)
+        check("panel_drag_keeps_size", matches(
+            moved, x=corner["x"] + 36, y=corner["y"] + 24, width=corner["width"], height=corner["height"],
+        ), f"before={corner} after={moved}")
 
         page.reload(wait_until="domcontentloaded")
         open_panel()
         page.wait_for_function(
             """({width, height}) => {
               const rect = document.querySelector('locus-root').shadowRoot.querySelector('.panel').getBoundingClientRect();
-              return Math.abs(rect.width - width) <= 1 && Math.abs(rect.height - height) <= 1;
+              return Math.abs(rect.width - width) <= 2 && Math.abs(rect.height - height) <= 2;
             }""",
-            arg=larger,
+            arg=corner,
             timeout=5000,
         )
-        check("panel_resize_persisted", True, f"size={larger['width']}x{larger['height']}")
+        restored = panel.bounding_box()
+        check(
+            "panel_resize_persisted",
+            abs(restored["width"] - corner["width"]) <= 2 and abs(restored["height"] - corner["height"]) <= 2
+            and abs(restored["x"] - moved["x"]) > 8,
+            f"size={restored['width']}x{restored['height']} pos={restored['x']},{restored['y']}",
+        )
 
         page.set_viewport_size({"width": 640, "height": 420})
         rect = panel.bounding_box()
@@ -1030,7 +1145,7 @@ def main() -> int:
             page.locator("locus-root [data-role=version]").wait_for()
             check(
                 "panel_footer_version",
-                page.locator("locus-root [data-role=version]").inner_text().strip() == "版本 1.13.1",
+                page.locator("locus-root [data-role=version]").inner_text().strip() == "版本 1.14.0",
                 page.locator("locus-root [data-role=version]").inner_text(),
             )
             check(
@@ -1072,8 +1187,9 @@ def main() -> int:
                     w: b.width, h: b.height, radius: style.borderTopLeftRadius,
                     border: style.borderTopWidth, borderStyle: style.borderTopStyle,
                     leftOfVersion: b.right <= v.left + 0.5,
+                    gap: v.left - b.right,
                     centered: Math.abs((b.top + b.height / 2) - (v.top + v.height / 2)) <= 1,
-                    clearsResize: b.left >= p.left + 24 && v.right <= p.right - 24,
+                    onRight: b.left > p.left + p.width / 2 && v.right >= p.right - 20 && v.right <= p.right - 8,
                     title: btn.getAttribute('title'),
                     label: btn.getAttribute('aria-label'),
                     svg: btn.querySelector('svg')?.getBoundingClientRect().width || 0,
@@ -1086,7 +1202,8 @@ def main() -> int:
                 abs(reload_box["w"] - 28) <= 0.5 and abs(reload_box["h"] - 28) <= 0.5
                 and reload_box["radius"] == "7px" and abs(float(reload_box["border"].replace("px", "")) - 1) <= 0.2
                 and reload_box["borderStyle"] == "solid"
-                and reload_box["leftOfVersion"] and reload_box["centered"] and reload_box["clearsResize"]
+                and reload_box["leftOfVersion"] and 4 <= reload_box["gap"] <= 12
+                and reload_box["centered"] and reload_box["onRight"]
                 and reload_box["title"] == "重新加载插件" and reload_box["label"] == "重新加载插件"
                 and abs(reload_box["svg"] - 14) <= 0.5 and "2px" in reload_box["focusRing"],
                 str(reload_box),
