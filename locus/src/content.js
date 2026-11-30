@@ -1707,14 +1707,16 @@
 }
 .details > .empty { margin: 48px 16px; }
 .urlbar {
-  position: sticky; top: 0; z-index: 1; display: flex; gap: 8px; align-items: flex-start;
+  position: sticky; top: 0; z-index: 1; display: flex; flex-direction: column; gap: 6px;
   padding: 10px 12px; background: var(--raised); border-bottom: 1px solid var(--line);
 }
-.urlbar-copy { flex: 1; min-width: 0; }
+.url-line {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 8px; align-items: center;
+}
 .detail-body { padding: 4px 14px 18px; }
 .details .full-url { font-family: "IBM Plex Mono", ui-monospace, monospace; font-size: 12px; word-break: break-all; color: #eee8de; margin: 0; }
-.details .full-url.raw { color: var(--muted); font-size: 10px; margin-top: 4px; }
-.url-actions { display: flex; gap: 6px; margin: 0; flex: none; flex-wrap: wrap; }
+.details .full-url.raw { color: var(--muted); font-size: 10px; }
+.url-actions { display: flex; margin: 0; flex: none; }
 .res-meta { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 0 0 8px; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
 .subh { font-size: 11px; color: var(--muted); margin: 8px 0 4px; }
 .kv { width: 100%; border-collapse: collapse; font-size: 11px; margin-bottom: 8px; }
@@ -1724,7 +1726,8 @@
 .sec { margin-top: 12px; }
 .sec-h { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 11px; color: #cfc8bb; margin-bottom: 6px; font-weight: 650; letter-spacing: .04em; }
 .sec-h.subline { margin-top: 10px; }
-.sec-h .btn, .url-actions .btn { width: auto; height: 26px; padding: 0 8px; font-size: 11px; letter-spacing: 0; font-weight: 500; border: 1px solid var(--line); background: var(--raised); }
+.sec-h .btn, .url-actions .btn { width: auto; height: 26px; padding: 0 8px; font-size: 11px; letter-spacing: 0; font-weight: 500; border: 1px solid var(--line); background: var(--raised); white-space: nowrap; }
+.url-actions .btn { width: 92px; }
 .sec-h .btn:disabled { opacity: .4; cursor: not-allowed; }
 .sec-h .btn.copied { color: var(--teal); border-color: rgba(46,196,182,.7); }
 .tip-wrap { display: inline-flex; }
@@ -3312,15 +3315,17 @@
     const statusText = rec.error && !rec.status ? "ERR" : String(rec.status || "—");
     const paramsText = formatRequestParams(rec);
     const resultText = formatResponseBody(rec);
+    const apiButton = '<button type="button" class="btn" data-act="copy-api" data-id="' + esc(rec.id) + '">复制接口地址</button>';
+    const urlButton = '<button type="button" class="btn" data-act="copy-url" data-id="' + esc(rec.id) + '">复制地址</button>';
     return (
       '<div class="urlbar">' +
-        '<div class="urlbar-copy">' +
+        '<div class="url-line">' +
           '<div class="full-url">' + esc(shown) + "</div>" +
-          (shortened ? '<div class="full-url raw">' + esc(full) + "</div>" : "") +
+          '<div class="url-actions">' + apiButton + "</div>" +
         "</div>" +
-        '<div class="url-actions">' +
-          '<button type="button" class="btn" data-act="copy-url" data-id="' + esc(rec.id) + '">复制地址</button>' +
-          '<button type="button" class="btn" data-act="copy-api" data-id="' + esc(rec.id) + '">复制接口地址</button>' +
+        '<div class="url-line">' +
+          (shortened ? '<div class="full-url raw">' + esc(full) + "</div>" : "<span></span>") +
+          '<div class="url-actions">' + urlButton + "</div>" +
         "</div>" +
       "</div>" +
       '<div class="detail-body">' +

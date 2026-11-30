@@ -952,10 +952,31 @@ def exercise_url_rules(context, check) -> None:
     detail_actions = demo.locator("locus-root .url-actions button").all_inner_texts()
     shown_api = demo.locator("locus-root .urlbar .full-url").first.inner_text().strip()
     raw_api = demo.locator("locus-root .urlbar .full-url.raw").inner_text().strip()
+    api_box = demo.locator("locus-root button[data-act=copy-api]").bounding_box()
+    url_box = demo.locator("locus-root button[data-act=copy-url]").bounding_box()
+    shown_box = demo.locator("locus-root .urlbar .full-url").first.bounding_box()
+    raw_box = demo.locator("locus-root .urlbar .full-url.raw").bounding_box()
+    aligned = False
+    if api_box and url_box and shown_box and raw_box:
+        api_mid = api_box["y"] + api_box["height"] / 2
+        url_mid = url_box["y"] + url_box["height"] / 2
+        shown_mid = shown_box["y"] + shown_box["height"] / 2
+        raw_mid = raw_box["y"] + raw_box["height"] / 2
+        aligned = (
+            api_mid < url_box["y"]
+            and abs(api_mid - shown_mid) < 8
+            and abs(url_mid - raw_mid) < 8
+            and abs(api_box["x"] - url_box["x"]) < 2
+            and abs(api_box["width"] - url_box["width"]) < 2
+        )
     check(
         "copy_api_button_beside_address",
-        detail_actions == ["复制地址", "复制接口地址"] and shown_api == "/users?dept=lab&limit=3" and raw_api.startswith("http://"),
-        str(detail_actions) + " shown=" + shown_api + " raw=" + raw_api,
+        detail_actions == ["复制接口地址", "复制地址"]
+        and shown_api == "/users?dept=lab&limit=3"
+        and raw_api.startswith("http://")
+        and aligned,
+        str(detail_actions) + " shown=" + shown_api + " raw=" + raw_api
+        + " api=" + str(api_box) + " url=" + str(url_box),
     )
     demo.evaluate(
         """() => {
@@ -1811,10 +1832,23 @@ def main() -> int:
             check("selection_restored_after_filter", True, "")
             address_actions = page.locator("locus-root .url-actions button").all_inner_texts()
             shown_address = page.locator("locus-root .urlbar .full-url").first.inner_text().strip()
+            api_box = page.locator("locus-root button[data-act=copy-api]").bounding_box()
+            url_box = page.locator("locus-root button[data-act=copy-url]").bounding_box()
+            shown_box = page.locator("locus-root .urlbar .full-url").first.bounding_box()
+            stacked = False
+            if api_box and url_box and shown_box:
+                api_mid = api_box["y"] + api_box["height"] / 2
+                shown_mid = shown_box["y"] + shown_box["height"] / 2
+                stacked = (
+                    api_mid < url_box["y"]
+                    and abs(api_mid - shown_mid) < 8
+                    and abs(api_box["x"] - url_box["x"]) < 2
+                    and page.locator("locus-root .urlbar .full-url.raw").count() == 0
+                )
             check(
                 "copy_api_button_when_untruncated",
-                address_actions == ["复制地址", "复制接口地址"] and shown_address.startswith("http://"),
-                str(address_actions) + " " + shown_address,
+                address_actions == ["复制接口地址", "复制地址"] and shown_address.startswith("http://") and stacked,
+                str(address_actions) + " " + shown_address + " api=" + str(api_box) + " url=" + str(url_box),
             )
             page.evaluate(
                 """() => {
