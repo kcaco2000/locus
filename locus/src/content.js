@@ -1557,7 +1557,12 @@
 }
 .head-copy { display: flex; flex-direction: column; min-width: 0; flex: 1; }
 .panel-head h1 { font-size: 13px; margin: 0; font-weight: 680; letter-spacing: .01em; }
-.panel-head .counts { font-size: 11px; color: var(--muted); }
+.panel-head .counts {
+  min-width: 0; max-width: 100%;
+  font-size: 11px; line-height: 1.35; color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
 .icon-btn, .btn {
   appearance: none; border: 1px solid transparent; background: transparent; color: #d9d3c7;
   width: 28px; height: 28px; border-radius: 8px; cursor: pointer; flex: none;
@@ -3969,7 +3974,7 @@
     const counts = shadow().querySelector("[data-role=counts]");
     const mapped = state.records.filter(function (r) { return liveContainers(r.id).length > 0; }).length;
     if (minDurationMs() > 0) counts.textContent = "显示 " + recs.length + " / " + state.records.length;
-    else counts.textContent = state.records.length + " 条 · " + mapped + " 已标注";
+    else counts.textContent = state.records.length + " 条请求 · " + mapped + " 个已标注区域";
 
     const listEl = shadow().querySelector("[data-role=list]");
     const statsEl = shadow().querySelector("[data-role=stats]");

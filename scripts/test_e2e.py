@@ -1030,7 +1030,7 @@ def main() -> int:
             page.locator("locus-root [data-role=version]").wait_for()
             check(
                 "panel_footer_version",
-                page.locator("locus-root [data-role=version]").inner_text().strip() == "版本 1.13.0",
+                page.locator("locus-root [data-role=version]").inner_text().strip() == "版本 1.13.1",
                 page.locator("locus-root [data-role=version]").inner_text(),
             )
             check(
@@ -1503,6 +1503,56 @@ def main() -> int:
             )
             check("panel_default_width", True, page.locator("locus-root").get_attribute("data-locus-panel-w") or "")
 
+            def counts_snapshot():
+                host = page.locator("locus-root")
+                n = int(host.get_attribute("data-locus-count") or 0)
+                m = int(host.get_attribute("data-locus-mapped") or 0)
+                text = page.locator("locus-root [data-role=counts]").inner_text().strip()
+                return n, m, text
+
+            def counts_fully_visible():
+                return page.evaluate(
+                    """() => {
+                      const root = document.querySelector('locus-root')?.shadowRoot;
+                      const panel = root?.querySelector('.panel');
+                      const counts = panel?.querySelector('[data-role=counts]');
+                      const head = panel?.querySelector('.panel-head');
+                      if (!counts || !head) return { ok: false, reason: 'missing' };
+                      const text = counts.textContent || '';
+                      const cr = counts.getBoundingClientRect();
+                      const hr = head.getBoundingClientRect();
+                      const info = {
+                        text,
+                        countScroll: counts.scrollWidth,
+                        countClient: counts.clientWidth,
+                        headScroll: head.scrollWidth,
+                        headClient: head.clientWidth,
+                        countRight: cr.right,
+                        headRight: hr.right,
+                        countBottom: cr.bottom,
+                        headBottom: hr.bottom,
+                      };
+                      info.ok = text.length > 0
+                        && counts.scrollWidth <= counts.clientWidth + 1
+                        && head.scrollWidth <= head.clientWidth + 1
+                        && cr.left >= hr.left - 1
+                        && cr.right <= hr.right + 1
+                        && cr.bottom <= hr.bottom + 1;
+                      return info;
+                    }"""
+                )
+
+            base_n, base_m, base_text = counts_snapshot()
+            expected_counts = f"{base_n} 条请求 · {base_m} 个已标注区域"
+            check(
+                "panel_counts_wording",
+                base_text == expected_counts and base_n >= 3 and base_m >= 2,
+                base_text,
+            )
+            default_fit = counts_fully_visible()
+            check("panel_counts_fits_default", default_fit.get("ok") is True, str(default_fit))
+            page.locator("locus-root .panel-head").screenshot(path="/opt/cursor/artifacts/panel-header-counts.png")
+
             page.screenshot(path=str(SHOT / "annotations-and-panel.png"), full_page=False)
             print("wrote", SHOT / "annotations-and-panel.png")
             page.screenshot(path=str(SHOT / "panel-header.png"), full_page=False)
@@ -1560,6 +1610,15 @@ def main() -> int:
                 }"""
             )
             check("panel_header_narrow", narrow_ok, "")
+            narrow_n, narrow_m, narrow_text = counts_snapshot()
+            check(
+                "panel_counts_narrow_text",
+                narrow_text == f"{narrow_n} 条请求 · {narrow_m} 个已标注区域" and narrow_n == base_n,
+                narrow_text,
+            )
+            narrow_fit = counts_fully_visible()
+            check("panel_counts_fits_narrow", narrow_fit.get("ok") is True, str(narrow_fit))
+            page.locator("locus-root .panel-head").screenshot(path="/opt/cursor/artifacts/panel-header-counts-narrow.png")
             page.wait_for_function(
                 """() => document.querySelector('locus-root')?.getAttribute('data-locus-stacked') === '1'""",
                 timeout=3000,
@@ -1725,12 +1784,23 @@ def main() -> int:
                 }"""
             )
             page.wait_for_function(
-                """() => {
-                  const root = document.querySelector('locus-root')?.shadowRoot;
-                  const text = root ? root.querySelector('[data-role=list]')?.innerText || '' : '';
-                  return text.includes('ms=40') && text.includes('ms=800');
+                """(prev) => {
+                  const root = document.querySelector('locus-root');
+                  const list = root?.shadowRoot?.querySelector('[data-role=list]')?.innerText || '';
+                  const text = root?.shadowRoot?.querySelector('[data-role=counts]')?.textContent || '';
+                  const n = Number(root?.getAttribute('data-locus-count') || 0);
+                  const m = Number(root?.getAttribute('data-locus-mapped') || 0);
+                  return list.includes('ms=40') && list.includes('ms=800')
+                    && n >= prev + 2 && text === `${n} 条请求 · ${m} 个已标注区域`;
                 }""",
+                arg=base_n,
                 timeout=8000,
+            )
+            live_n, live_m, live_text = counts_snapshot()
+            check(
+                "panel_counts_live",
+                live_text == f"{live_n} 条请求 · {live_m} 个已标注区域" and live_n >= base_n + 2,
+                live_text,
             )
             page.locator("locus-root").locator('button[data-dur="500"]').click()
             page.wait_for_function(
@@ -1908,8 +1978,21 @@ def main() -> int:
             )
             page.locator("locus-root").locator('button[data-dur="0"]').click()
             page.wait_for_function(
-                """() => document.querySelector('locus-root')?.getAttribute('data-locus-min-ms') === '0'""",
+                """() => {
+                  const root = document.querySelector('locus-root');
+                  if (root?.getAttribute('data-locus-min-ms') !== '0') return false;
+                  const text = root.shadowRoot?.querySelector('[data-role=counts]')?.textContent || '';
+                  const n = Number(root.getAttribute('data-locus-count') || 0);
+                  const m = Number(root.getAttribute('data-locus-mapped') || 0);
+                  return text === `${n} 条请求 · ${m} 个已标注区域`;
+                }""",
                 timeout=4000,
+            )
+            restored_n, restored_m, restored_text = counts_snapshot()
+            check(
+                "panel_counts_restored",
+                restored_text == f"{restored_n} 条请求 · {restored_m} 个已标注区域" and restored_n >= live_n,
+                restored_text,
             )
 
             def click_exact_url(text):
