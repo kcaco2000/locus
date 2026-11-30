@@ -1643,8 +1643,8 @@
 .field-mode-menu button[aria-selected="true"] { background: var(--raised); color: var(--ink); }
 .sep { width: 1px; height: 16px; background: var(--line); margin: 0 4px; flex: none; align-self: center; }
 .panel-foot {
-  flex: none; display: flex; align-items: center; justify-content: space-between; gap: 8px;
-  padding: 6px 28px 6px 36px; border-top: 1px solid var(--line); background: var(--raised);
+  flex: none; display: flex; align-items: center; justify-content: flex-end; gap: 8px;
+  padding: 6px 12px; border-top: 1px solid var(--line); background: var(--raised);
   color: var(--muted); font-size: 11px;
 }
 .reload {
@@ -1749,16 +1749,39 @@
 .shead { color: var(--muted); font-size: 10px; letter-spacing: .06em; cursor: default; }
 .srow .timing { font-variant-numeric: tabular-nums; white-space: nowrap; text-align: right; }
 .resize {
-  position: absolute; bottom: 0; width: 24px; height: 24px; z-index: 2;
-  pointer-events: auto; touch-action: none; user-select: none;
+  position: absolute; z-index: 6; touch-action: none; user-select: none;
 }
-.resize[data-edge="left"] { left: 0; cursor: nesw-resize; }
-.resize[data-edge="right"] { right: 0; cursor: nwse-resize; }
-.resize::before {
-  content: ""; position: absolute; right: 5px; bottom: 5px; width: 9px; height: 9px;
-  border-right: 2px solid #e85d04; border-bottom: 2px solid #e85d04; border-radius: 1px; opacity: .95;
+.resize[data-edge="top"], .resize[data-edge="bottom"] { left: 12px; right: 12px; height: 6px; cursor: ns-resize; }
+.resize[data-edge="top"] { top: 0; }
+.resize[data-edge="bottom"] { bottom: 0; }
+.resize[data-edge="left"], .resize[data-edge="right"] { top: 12px; bottom: 12px; width: 6px; cursor: ew-resize; }
+.resize[data-edge="left"] { left: 0; }
+.resize[data-edge="right"] { right: 0; }
+.resize[data-edge="top-left"], .resize[data-edge="top-right"],
+.resize[data-edge="bottom-left"], .resize[data-edge="bottom-right"] {
+  width: 12px; height: 12px; z-index: 7;
 }
-.resize[data-edge="left"]::before { left: 5px; right: auto; transform: scaleX(-1); }
+.resize[data-edge="top-left"] { top: 0; left: 0; cursor: nwse-resize; }
+.resize[data-edge="top-right"] { top: 0; right: 0; cursor: nesw-resize; }
+.resize[data-edge="bottom-left"] { bottom: 0; left: 0; cursor: nesw-resize; }
+.resize[data-edge="bottom-right"] { bottom: 0; right: 0; cursor: nwse-resize; }
+.resize .line {
+  position: absolute; pointer-events: none; border-radius: 1px;
+}
+.resize[data-edge="top"] .line, .resize[data-edge="bottom"] .line {
+  left: 4px; right: 4px; height: 2px; background: #e85d04;
+}
+.resize[data-edge="top"] .line { top: 1px; }
+.resize[data-edge="bottom"] .line { bottom: 1px; }
+.resize[data-edge="left"] .line, .resize[data-edge="right"] .line {
+  top: 4px; bottom: 4px; width: 2px; background: #e85d04;
+}
+.resize[data-edge="left"] .line { left: 1px; }
+.resize[data-edge="right"] .line { right: 1px; }
+.resize[data-edge="top-left"] .line { top: 1px; left: 1px; width: 18px; height: 18px; border-top: 2px solid #e85d04; border-left: 2px solid #e85d04; }
+.resize[data-edge="top-right"] .line { top: 1px; right: 1px; width: 18px; height: 18px; border-top: 2px solid #e85d04; border-right: 2px solid #e85d04; }
+.resize[data-edge="bottom-left"] .line { bottom: 1px; left: 1px; width: 18px; height: 18px; border-bottom: 2px solid #e85d04; border-left: 2px solid #e85d04; }
+.resize[data-edge="bottom-right"] .line { bottom: 1px; right: 1px; width: 18px; height: 18px; border-bottom: 2px solid #e85d04; border-right: 2px solid #e85d04; }
 .ctx {
   position: absolute; min-width: 210px; max-width: 340px;
   max-height: min(420px, calc(100vh - 16px)); overflow: auto;
@@ -3562,8 +3585,9 @@
         "</button>" +
         '<span data-role="version"></span>' +
       "</footer>" +
-      '<div class="resize" data-role="resize" data-edge="left" title="拖动调整大小"></div>' +
-      '<div class="resize" data-role="resize" data-edge="right" title="拖动调整大小"></div>'
+      ["top", "right", "bottom", "left", "top-left", "top-right", "bottom-left", "bottom-right"].map(function (edge) {
+        return '<div class="resize" data-role="resize" data-edge="' + edge + '" aria-label="拖动调整大小"><span class="line" style="display:none"></span></div>';
+      }).join("")
     );
   }
 
@@ -3696,7 +3720,7 @@
     const head = panel.querySelector(".panel-head");
     let dragging = false, sx = 0, sy = 0, sl = 0, st = 0;
     head.addEventListener("pointerdown", function (e) {
-      if (e.target.closest("button")) return;
+      if (e.target.closest("button") || e.target.closest("[data-role=resize]")) return;
       const rect = panel.getBoundingClientRect();
       dragging = true;
       sx = e.clientX; sy = e.clientY; sl = rect.left; st = rect.top;
@@ -3710,13 +3734,38 @@
     });
     head.addEventListener("pointerup", function () { dragging = false; });
 
+    const resizeAxis = {
+      top: { x: 0, y: -1 }, right: { x: 1, y: 0 }, bottom: { x: 0, y: 1 }, left: { x: -1, y: 0 },
+      "top-left": { x: -1, y: -1 }, "top-right": { x: 1, y: -1 },
+      "bottom-left": { x: -1, y: 1 }, "bottom-right": { x: 1, y: 1 }
+    };
     let resize = null;
+    let hotEdge = "";
+    let hotUntil = 0;
+    // Style writes made inside the pointer event never reach the screen. This
+    // timer is started with the panel, so its display updates do paint.
+    setInterval(function () {
+      const edge = Date.now() < hotUntil ? hotEdge : "";
+      panel.querySelectorAll("[data-role=resize]").forEach(function (handle) {
+        const line = handle.querySelector(".line");
+        if (!line) return;
+        const show = handle.dataset.edge === edge ? "block" : "none";
+        if (line.style.display !== show) line.style.display = show;
+      });
+    }, 32);
     panel.querySelectorAll("[data-role=resize]").forEach(function (handle) {
-      const fromLeft = handle.dataset.edge === "left";
+      const axis = resizeAxis[handle.dataset.edge];
+      handle.addEventListener("pointerenter", function () {
+        hotEdge = handle.dataset.edge;
+        hotUntil = Date.now() + 1000 * 60 * 60;
+      });
+      handle.addEventListener("pointerleave", function () {
+        if (hotEdge === handle.dataset.edge) hotUntil = Date.now() + 200;
+      });
       handle.addEventListener("pointerdown", function (e) {
-        if (e.button !== 0 || resize) return;
+        if (e.button !== 0 || resize || !axis) return;
         handle.setPointerCapture(e.pointerId);
-        resize = { id: e.pointerId, x: e.clientX, y: e.clientY, rect: panel.getBoundingClientRect(), moved: false };
+        resize = { id: e.pointerId, x: e.clientX, y: e.clientY, rect: panel.getBoundingClientRect(), moved: false, axis: axis };
         e.preventDefault();
         e.stopPropagation();
       });
@@ -3727,11 +3776,25 @@
         if (!dx && !dy && !resize.moved) return;
         resize.moved = true;
         const rect = resize.rect;
-        const maxWidth = fromLeft ? rect.right : window.innerWidth - rect.left;
-        const width = fittedSize(rect.width + (fromLeft ? -dx : dx), 340, maxWidth);
-        const height = fittedSize(rect.height + dy, 280, window.innerHeight - rect.top);
-        panel.style.setProperty("--panel-left", (fromLeft ? rect.right - width : rect.left) + "px");
-        panel.style.setProperty("--panel-top", rect.top + "px");
+        const move = resize.axis;
+        let left = rect.left;
+        let top = rect.top;
+        let width = rect.width;
+        let height = rect.height;
+        if (move.x < 0) {
+          width = fittedSize(rect.width - dx, 340, rect.right);
+          left = rect.right - width;
+        } else if (move.x > 0) {
+          width = fittedSize(rect.width + dx, 340, window.innerWidth - rect.left);
+        }
+        if (move.y < 0) {
+          height = fittedSize(rect.height - dy, 280, rect.bottom);
+          top = rect.bottom - height;
+        } else if (move.y > 0) {
+          height = fittedSize(rect.height + dy, 280, window.innerHeight - rect.top);
+        }
+        panel.style.setProperty("--panel-left", left + "px");
+        panel.style.setProperty("--panel-top", top + "px");
         panel.style.setProperty("--panel-width", width + "px");
         panel.style.setProperty("--panel-height", height + "px");
       }
