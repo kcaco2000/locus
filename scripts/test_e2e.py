@@ -856,6 +856,20 @@ def exercise_panel_resize(context, check) -> None:
         page.close(run_before_unload=True)
 
 
+def exercise_shortcut_settings(context, check) -> None:
+    ext = context._ra_extension_id
+    opt = context.new_page()
+    opt.goto(f"chrome-extension://{ext}/options/options.html", wait_until="domcontentloaded")
+    opt.wait_for_function("() => document.querySelector('#panel-shortcut').textContent !== '读取中…'")
+    shortcut = opt.locator("#panel-shortcut").inner_text()
+    check("settings_shows_default_panel_shortcut", shortcut.endswith("Y"), shortcut)
+    with context.expect_page() as shortcut_tab:
+        opt.get_by_role("button", name="在 Chrome 中修改").click()
+    shortcut_editor = shortcut_tab.value
+    shortcut_editor.wait_for_url("chrome://extensions/shortcuts")
+    check("settings_opens_chrome_shortcut_editor", True, shortcut_editor.url)
+
+
 def exercise_url_rules(context, check) -> None:
     ext = context._ra_extension_id
     opt = context.new_page()
@@ -1166,7 +1180,7 @@ def main() -> int:
             page.locator("locus-root [data-role=version]").wait_for()
             check(
                 "panel_footer_version",
-                page.locator("locus-root [data-role=version]").inner_text().strip() == "版本 1.14.0",
+                page.locator("locus-root [data-role=version]").inner_text().strip() == "版本 1.15.0",
                 page.locator("locus-root [data-role=version]").inner_text(),
             )
             check(
@@ -2413,6 +2427,7 @@ def main() -> int:
             exercise_panel_resize(context, check)
             from test_region_accuracy import exercise_region_accuracy
             exercise_region_accuracy(context, check)
+            exercise_shortcut_settings(context, check)
             context.close()
     finally:
         server.terminate()

@@ -8,7 +8,7 @@ body {
   color: #e8e6df;
 }
 main { max-width: 880px; margin: 0 auto; padding: 28px 24px 64px; }
-header { display: flex; gap: 14px; align-items: flex-start; margin-bottom: 18px; }
+header { display: flex; gap: 14px; align-items: center; margin-bottom: 18px; }
 .logo {
   width: 40px; height: 40px; border-radius: 10px; flex: none;
   display: grid; place-items: center; font-weight: 800; color: #fff;
@@ -16,8 +16,7 @@ header { display: flex; gap: 14px; align-items: flex-start; margin-bottom: 18px;
 }
 h1 { margin: 0; font-size: 22px; }
 h2 { margin: 0; font-size: 15px; }
-header p, .help, .keep em, .empty, .save { color: #8b9078; }
-header p { margin: 4px 0 0; }
+.help, .keep em, .empty, .save { color: #8b9078; }
 .keep, section {
   background: #12151c;
   border: 1px solid rgba(255,255,255,.08);
@@ -29,6 +28,16 @@ header p { margin: 4px 0 0; }
 .keep em { grid-column: 2; font-style: normal; font-size: 12px; }
 .sec-h { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 6px; }
 .help { margin: 0 0 12px; font-size: 12px; }
+.shortcut-help { margin-bottom: 0; }
+.address-help { margin-top: 4px; }
+kbd {
+  display: inline-block;
+  padding: 1px 6px;
+  border: 1px solid rgba(255,255,255,.12);
+  border-radius: 5px;
+  color: #e8e6df;
+  font-family: ui-monospace, monospace;
+}
 .empty { margin: 8px 0 0; font-size: 13px; }
 .empty[hidden] { display: none; }
 .rules { display: flex; flex-direction: column; gap: 10px; }

@@ -3,18 +3,26 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Locus · 地址截断</title>
+  <title>Locus 设置</title>
   <link rel="stylesheet" href="options.css" />
 </head>
 <body>
   <main>
     <header>
       <div class="logo">L</div>
-      <div>
-        <h1>地址截断</h1>
-        <p>复制请求地址时，按顺序使用第一条命中的规则。没有规则命中时，仍复制完整 URL。</p>
-      </div>
+      <h1>Locus 设置</h1>
     </header>
+
+    <section aria-labelledby="shortcuts-heading">
+      <div class="sec-h">
+        <h2 id="shortcuts-heading">快捷键</h2>
+        <button type="button" id="edit-shortcut">在 Chrome 中修改</button>
+      </div>
+      <p class="help shortcut-help">打开或关闭当前页的请求面板。当前快捷键 <span role="status"><kbd id="panel-shortcut">读取中…</kbd></span></p>
+    </section>
+
+    <h2>地址截断</h2>
+    <p class="help address-help">复制请求地址时，按顺序使用第一条命中的规则。没有规则命中时，仍复制完整 URL。</p>
 
     <label class="keep">
       <input type="checkbox" id="keep-query" checked />

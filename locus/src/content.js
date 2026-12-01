@@ -3567,7 +3567,7 @@
               '<button type="button" role="option" data-role="field-option" data-value="column" aria-selected="false">列头</button>' +
             "</div>" +
           "</div>" +
-          tipBtn("rules", "地址截断设置", icons.rules) +
+          tipBtn("rules", "扩展设置", icons.rules) +
           '<span class="sep"></span>' +
           tipBtn("curl", "复制为 cURL", icons.curl) +
           tipBtn("export", "导出 JSON", icons.export) +

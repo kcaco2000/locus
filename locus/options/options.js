@@ -12,8 +12,19 @@
   var previewOut = document.getElementById("preview-output");
   var previewNote = document.getElementById("preview-note");
   var saveEl = document.getElementById("save-state");
+  var shortcutEl = document.getElementById("panel-shortcut");
 
   var EXAMPLE = "https://skcados-test.iktapp.com/adosadminfront/apis/dashboard/config/overview";
+
+  async function refreshShortcut() {
+    try {
+      var commands = await chrome.commands.getAll();
+      var panelCommand = commands.find(function (command) { return command.name === "_execute_action"; });
+      shortcutEl.textContent = panelCommand?.shortcut || "未设置";
+    } catch (_) {
+      shortcutEl.textContent = "无法读取";
+    }
+  }
 
   function persist() {
     clearTimeout(saveTimer);
@@ -201,6 +212,15 @@
     renderPreview();
   });
   previewIn.addEventListener("input", renderPreview);
+
+  document.getElementById("edit-shortcut").addEventListener("click", function () {
+    chrome.tabs.create({ url: "chrome://extensions/shortcuts" });
+  });
+  window.addEventListener("focus", refreshShortcut);
+  document.addEventListener("visibilitychange", function () {
+    if (!document.hidden) refreshShortcut();
+  });
+  refreshShortcut();
 
   chrome.storage.sync.get("urlRules", function (data) {
     state = rulesApi.normalize(data && data.urlRules);
