@@ -20,6 +20,8 @@ Locus 使用 `x.y.z` 版本号。
 
 升版时同步更新 `locus/manifest.json` 的 `version`、`README.md` 的当前版本和 `scripts/test_e2e.py` 的面板版本断言。面板显示的版本号直接读取 `manifest.json`。
 
+每次升版在 [更新记录.md](更新记录.md) 的表头下方添加该版本，简要记录用户可见的主要变更。
+
 ## 开发与验证
 
 以下命令均从仓库根目录运行。
