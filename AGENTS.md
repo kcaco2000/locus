@@ -10,6 +10,16 @@ Locus 是一个 Chrome Manifest V3 扩展，用于捕获当前页面的 `fetch` 
 - `locus/background.js` 是 service worker，维护每个标签页的内存记录和角标，把弹窗指令转发给内容脚本。改动消息格式时，同步检查发送端和接收端。
 - `locus/options/` 是地址截断设置页。设置预览和内容脚本共用 `locus/src/url-rules.js`，规则通过 `chrome.storage.sync` 保存。点击工具栏图标会打开或关闭当前页的请求面板；区域标注、字段显示、重新加载和版本都在面板里。
 
+## 版本更新规则
+
+Locus 使用 `x.y.z` 版本号。
+
+- `x` 是大版本号，当前为 `1`。提升大版本号时，`y` 和 `z` 归零。
+- `y` 是小版本号。新增功能或扩展现有功能时，`y` 加 1，`z` 归零。
+- `z` 是补丁版本号。修复 bug 或进行其他不涉及功能新增或扩展的更新时，`z` 加 1。
+
+升版时同步更新 `locus/manifest.json` 的 `version`、`README.md` 的当前版本和 `scripts/test_e2e.py` 的面板版本断言。面板显示的版本号直接读取 `manifest.json`。
+
 ## 开发与验证
 
 以下命令均从仓库根目录运行。
