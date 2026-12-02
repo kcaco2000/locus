@@ -1532,9 +1532,9 @@
   border-radius: 16px; overflow: hidden;
   --list-ratio: 0.4;
 }
-.panel[hidden], .tooltip[hidden], .hint[hidden], .ctx[hidden] { display: none !important; }
+.panel[hidden], .tooltip[hidden], .hint[hidden], .ctx[hidden], .res-modal-backdrop[hidden] { display: none !important; }
 .hint {
-  position: absolute; z-index: 9; pointer-events: none; white-space: nowrap;
+  position: absolute; z-index: 11; pointer-events: none; white-space: nowrap;
   padding: 4px 8px; border-radius: 8px; font-size: 12px; line-height: 1.3;
   background: var(--raised); color: var(--ink);
   border: 1px solid rgba(232,93,4,.55);
@@ -1726,23 +1726,152 @@
 .sec { margin-top: 12px; }
 .sec-h { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 11px; color: #cfc8bb; margin-bottom: 6px; font-weight: 650; letter-spacing: .04em; }
 .sec-h.subline { margin-top: 10px; }
+.sec-actions { display: inline-flex; align-items: center; gap: 6px; flex: none; }
 .sec-h .btn, .url-actions .btn { width: auto; height: 26px; padding: 0 8px; font-size: 11px; letter-spacing: 0; font-weight: 500; border: 1px solid var(--line); background: var(--raised); white-space: nowrap; }
+.sec-h .btn.btn-expand { width: 26px; padding: 0; }
+.sec-h .btn.btn-expand:hover:not(:disabled) { background: rgba(255,255,255,.09); border-color: rgba(232,93,4,.55); color: #fff; }
 .url-actions .btn { width: 92px; }
 .sec-h .btn:disabled { opacity: .4; cursor: not-allowed; }
-.sec-h .btn.copied { color: var(--teal); border-color: rgba(46,196,182,.7); }
+.sec-h .btn.copied, .res-modal-copy.copied { color: var(--teal); border-color: rgba(46,196,182,.7); }
 .tip-wrap { display: inline-flex; }
 .pre {
   background: #0c0e13; border: 1px solid var(--line); border-radius: 8px;
   padding: 8px; font-family: "IBM Plex Mono", ui-monospace, monospace; font-size: 11px;
   white-space: pre-wrap; word-break: break-word; max-height: 220px; overflow: auto; color: #e6e0d6;
 }
+.pre.res-code { padding: 6px 0; white-space: normal; word-break: normal; line-height: 1.55; }
+.pre .meta { color: var(--muted); font-size: 11px; padding: 6px 10px 2px; border-top: 1px dashed var(--line); margin-top: 4px; }
+.code-lines { display: flex; flex-direction: column; font-family: "IBM Plex Mono", ui-monospace, monospace; }
+.code-lines.wrap { width: 100%; }
+.code-lines.nowrap { width: max-content; min-width: 100%; }
+.code-row { display: flex; align-items: stretch; }
+.code-row.folded-child { display: none; }
+.code-row.hit-row { background: rgba(232,93,4,.09); }
+.code-ln {
+  flex: none; width: 48px; padding: 0 10px 0 8px; text-align: right;
+  color: rgba(163,158,147,.38); border-right: 1px solid rgba(255,255,255,.06);
+  user-select: none; font-variant-numeric: tabular-nums; font-size: 11.5px;
+}
+.code-fold {
+  flex: none; width: 20px; display: inline-flex; align-items: flex-start; justify-content: center;
+  user-select: none;
+}
+.pre.res-code .code-fold { width: 16px; padding-left: 2px; }
+.fold-btn {
+  appearance: none; border: 0; background: transparent; color: var(--muted);
+  width: 16px; height: 20px; padding: 0; border-radius: 4px; cursor: pointer;
+  display: inline-flex; align-items: center; justify-content: center;
+  font: inherit; font-size: 11px; line-height: 1;
+  transition: background .12s ease, color .12s ease;
+}
+.pre.res-code .fold-btn { width: 14px; height: 17px; font-size: 10px; }
+.fold-btn:hover { background: rgba(255,255,255,.1); color: var(--ink); }
+.fold-btn:focus-visible { outline: 1.5px solid var(--accent); outline-offset: 0; }
+.code-txt { flex: 1 1 auto; min-width: 0; padding: 0 10px 0 4px; color: #e6e0d6; }
+.pre.res-code .code-lines:not(.has-fold) .code-txt { padding: 0 10px; }
+.code-lines.wrap .code-txt { white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word; }
+.code-lines.nowrap .code-txt { flex: 1 0 auto; white-space: pre; }
+.fold-summary {
+  display: none; margin-left: 3px; padding: 0 5px; border-radius: 4px;
+  background: rgba(255,255,255,.07); color: var(--muted); cursor: pointer;
+  font-size: .92em; user-select: none;
+}
+.fold-summary:hover { background: rgba(232,93,4,.22); color: #ffc09a; }
+.code-row.is-folded .fold-summary { display: inline; }
 .j-key { color: var(--teal); }
 .j-str { color: #f4a261; }
 .j-num { color: #e9c46a; }
 .j-bool, .j-null { color: #c77dff; }
-.j-toggle { cursor: pointer; color: var(--muted); margin-right: 4px; user-select: none; }
-.j-children { margin-left: 14px; border-left: 1px dashed rgba(255,255,255,.1); padding-left: 8px; }
-.j-children.closed { display: none; }
+.j-punct { color: #9a958b; }
+mark.hl { background: rgba(232,93,4,.32); color: #fff3e8; border-radius: 3px; padding: 0 1px; }
+mark.hl.active { background: var(--accent); color: #fff; box-shadow: 0 0 0 1px rgba(255,192,154,.5); }
+.res-modal-backdrop {
+  position: fixed; inset: 0; z-index: 10; pointer-events: auto;
+  display: flex; align-items: center; justify-content: center;
+  background: rgba(8,10,14,.62); backdrop-filter: blur(4px);
+}
+.res-modal {
+  width: min(880px, calc(100vw - 32px)); height: min(76vh, calc(100vh - 48px)); max-height: 760px;
+  display: flex; flex-direction: column; overflow: hidden; outline: none;
+  background: var(--surface); color: var(--ink);
+  border: 1px solid rgba(255,255,255,.14); border-radius: 16px;
+  box-shadow: 0 24px 64px rgba(0,0,0,.65), 0 0 0 1px rgba(0,0,0,.4);
+}
+.res-modal-head {
+  flex: none; display: flex; align-items: center; justify-content: space-between; gap: 14px;
+  padding: 12px 16px; background: var(--raised); border-bottom: 1px solid var(--line);
+}
+.res-modal-meta { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 4px; }
+.res-modal-title-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.res-modal-title-row h2 { margin: 0; font-size: 13.5px; font-weight: 680; letter-spacing: .01em; color: var(--ink); }
+.res-modal-stats { font-size: 11.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.res-modal-url {
+  font-family: "IBM Plex Mono", ui-monospace, monospace; font-size: 11.5px; color: var(--muted);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.res-modal-head-actions { display: flex; align-items: center; gap: 8px; flex: none; }
+.res-modal-copy {
+  width: auto; height: 28px; padding: 0 10px; font-size: 12px; font-weight: 500;
+  border-radius: 8px; border: 1px solid rgba(255,255,255,.14);
+  background: rgba(255,255,255,.04); color: var(--ink); white-space: nowrap;
+}
+.res-modal-bar {
+  flex: none; display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+  padding: 8px 16px; background: var(--surface); border-bottom: 1px solid var(--line);
+}
+.res-search {
+  display: flex; align-items: center; gap: 6px; flex: 1 1 220px; max-width: 360px; min-width: 0;
+  height: 30px; padding: 0 8px 0 10px; border-radius: 8px;
+  border: 1px solid var(--line); background: var(--sunken);
+  transition: border-color .12s ease;
+}
+.res-search:focus-within { border-color: var(--accent); }
+.res-search svg { color: var(--muted); flex: none; }
+.res-search input {
+  flex: 1; min-width: 0; border: 0; background: transparent; color: var(--ink);
+  font: inherit; font-size: 12px; outline: none;
+}
+.res-search input::placeholder { color: #79756c; }
+.res-search-count { font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.res-search-count.empty { color: #ff8f70; }
+.res-search-nav { display: inline-flex; align-items: center; gap: 2px; flex: none; }
+.res-search-nav[hidden], .res-search-count[hidden] { display: none !important; }
+.res-search-nav button {
+  appearance: none; width: 20px; height: 20px; border: 0; border-radius: 5px; background: transparent;
+  color: var(--muted); display: inline-flex; align-items: center; justify-content: center;
+  padding: 0; cursor: pointer;
+}
+.res-search-nav button:hover:not(:disabled) { background: rgba(255,255,255,.08); color: var(--ink); }
+.res-search-nav button:disabled { opacity: .35; cursor: not-allowed; }
+.res-modal-tools { display: flex; align-items: center; gap: 8px; flex: none; flex-wrap: wrap; }
+.res-modal-bar .tabs button { height: 24px; padding: 0 10px; font-size: 11.5px; }
+.modal-tool-btn, .wrap-btn {
+  appearance: none; height: 28px; padding: 0 10px; border-radius: 8px;
+  border: 1px solid var(--line); background: transparent; color: var(--muted);
+  font: inherit; font-size: 11.5px; display: inline-flex; align-items: center; gap: 5px;
+  cursor: pointer; white-space: nowrap;
+  transition: background .12s ease, color .12s ease, border-color .12s ease;
+}
+.modal-tool-btn:hover, .wrap-btn:hover { background: rgba(255,255,255,.06); color: var(--ink); }
+.modal-tool-btn:focus-visible, .wrap-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.wrap-btn.on { background: rgba(232,93,4,.18); color: #ffc09a; border-color: rgba(232,93,4,.48); }
+.res-modal-body { flex: 1; min-height: 0; overflow: auto; background: #0c0e13; overscroll-behavior: contain; }
+.res-modal-body .code-lines { padding: 10px 0; font-size: 12.5px; line-height: 1.65; }
+.res-modal-body .code-lines:not(.has-fold) .code-txt { padding: 0 18px 0 16px; }
+.res-modal-body .code-lines.has-fold .code-txt { padding: 0 18px 0 4px; }
+.res-modal-foot {
+  flex: none; display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+  padding: 7px 16px; background: var(--raised); border-top: 1px solid var(--line);
+  font-size: 11px; color: var(--muted);
+}
+.res-modal-foot-left { display: flex; align-items: center; gap: 10px; font-variant-numeric: tabular-nums; }
+.res-modal-warn { color: #ff8f70; }
+.res-modal-foot kbd {
+  display: inline-block; padding: 0 5px; margin: 0 2px;
+  border: 1px solid rgba(255,255,255,.14); border-radius: 4px;
+  background: var(--sunken); color: #d9d3c7;
+  font-family: "IBM Plex Mono", ui-monospace, monospace; font-size: 10.5px; line-height: 1.5;
+}
 .reason { font-size: 11px; color: var(--muted); margin: 4px 0 8px; }
 .stats { flex: 1; overflow: auto; }
 .srow {
@@ -1857,7 +1986,7 @@
 .field-feedback { color: #674638; font-size: 12px; }
 .toast {
   position: absolute; bottom: 20px; left: 50%; transform: translateX(-50%);
-  padding: 7px 14px; border-radius: 999px; font-size: 12px; pointer-events: none; z-index: 8;
+  padding: 7px 14px; border-radius: 999px; font-size: 12px; pointer-events: none; z-index: 12;
   border-color: rgba(232,93,4,.7);
 }
 ::-webkit-scrollbar { width: 8px; height: 8px; }
@@ -1876,6 +2005,7 @@
         '<div class="field-columns" aria-hidden="true"></div>' +
         '<div class="tooltip" hidden></div>' +
         '<div class="panel" hidden></div>' +
+        '<div class="res-modal-backdrop" hidden></div>' +
         '<div class="hint" role="tooltip" hidden></div>' +
         '<div class="ctx" hidden role="menu"></div>' +
         '<div class="toast" hidden></div>';
@@ -3039,7 +3169,7 @@
   }
 
   function locusUiEvent(e) {
-    return ["panel", "ctx", "tooltip", "hint", "field-card", "field-column-status", "resize"].some(function (name) {
+    return ["panel", "res-modal-backdrop", "ctx", "tooltip", "hint", "field-card", "field-column-status", "resize"].some(function (name) {
       return pathHasClass(e, name);
     });
   }
@@ -3194,40 +3324,77 @@
     return [...map.values()].sort(function (a, b) { return b.count - a.count; });
   }
 
-  function renderJsonTree(value) {
-    if (value === null) return '<span class="j-null">null</span>';
-    const t = typeof value;
-    if (t === "number") return '<span class="j-num">' + esc(String(value)) + "</span>";
-    if (t === "boolean") return '<span class="j-bool">' + esc(String(value)) + "</span>";
-    if (t === "string") return '<span class="j-str">"' + esc(value) + '"</span>';
-    if (Array.isArray(value)) {
-      if (!value.length) return '<span class="j-punct">[]</span>';
-      const items = value.map(function (v, i) {
-        return '<div class="j-item">' + renderJsonTree(v) + (i < value.length - 1 ? "," : "") + "</div>";
-      }).join("");
-      return '<span class="j-toggle" data-open="1">[-]</span><span class="j-punct">[</span><div class="j-children">' + items + '</div><span class="j-punct">]</span>';
-    }
-    if (t === "object") {
-      const keys = Object.keys(value);
-      if (!keys.length) return '<span class="j-punct">{}</span>';
-      const items = keys.map(function (k, i) {
-        return '<div class="j-item"><span class="j-key">"' + esc(k) + '"</span>: ' + renderJsonTree(value[k]) + (i < keys.length - 1 ? "," : "") + "</div>";
-      }).join("");
-      return '<span class="j-toggle" data-open="1">[-]</span><span class="j-punct">{</span><div class="j-children">' + items + '</div><span class="j-punct">]</span>';
-    }
-    return esc(String(value));
+  function expandIconSvg() {
+    return '<svg viewBox="0 0 24 24" width="13" height="13" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></svg>';
   }
 
-  function prettyBody(body, truncated) {
-    if (body == null || body === "") return '<div class="empty">（空）</div>';
-    let inner;
-    try {
-      const parsed = JSON.parse(body);
-      inner = renderJsonTree(parsed);
-    } catch (_) {
-      inner = esc(body);
+  function expandButton(id, enabled) {
+    if (!enabled) {
+      return '<span class="tip-wrap" tabindex="0" data-tip="无响应结果">' +
+        '<button type="button" class="btn btn-expand" data-act="expand-result" data-id="' + esc(id) + '" disabled aria-label="放大查看">' + expandIconSvg() + "</button>" +
+        "</span>";
     }
-    return '<div class="pre" data-json="1">' + inner + (truncated ? '<div class="meta">…已截断（超过 200KB）</div>' : "") + "</div>";
+    return '<button type="button" class="btn btn-expand" data-act="expand-result" data-id="' + esc(id) + '" data-tip="放大查看" aria-label="放大查看">' + expandIconSvg() + "</button>";
+  }
+
+  function renderResponsePreview(rec) {
+    const viewApi = globalThis.LocusResponseView;
+    const body = rec && rec.responseBody;
+    if (!viewApi) {
+      const text = formatResponseBody(rec);
+      if (!text) return '<div class="empty">（空）</div>';
+      return '<div class="pre">' + esc(text) + (rec.responseBodyTruncated ? '<div class="meta">…已截断（超过 200KB）</div>' : "") + "</div>";
+    }
+    const info = viewApi.analyze(body);
+    if (info.isEmpty) return '<div class="empty">（空）</div>';
+    const model = info.isJson ? viewApi.buildJsonLines(info.parsed) : viewApi.buildPlainLines(info.rawText);
+    const enableFold = info.isJson && model.foldCount > 0;
+    const rendered = viewApi.renderLinesHtml(model, { showLineNumbers: false, enableFold: enableFold });
+    return '<div class="pre res-code" data-response-body="1">' +
+      '<div class="code-lines wrap' + (enableFold ? " has-fold" : "") + '">' + rendered.html + "</div>" +
+      (rec.responseBodyTruncated ? '<div class="meta">…已截断（超过 200KB）</div>' : "") +
+      "</div>";
+  }
+
+  function applyFoldStateToContainer(container, foldedIds) {
+    if (!container) return;
+    const rows = container.querySelectorAll(".code-row");
+    const hasFolded = foldedIds && foldedIds.size > 0;
+    const foldedList = hasFolded ? Array.from(foldedIds) : null;
+    for (let i = 0; i < rows.length; i++) {
+      const row = rows[i];
+      const fidAttr = row.dataset.foldId;
+      if (fidAttr) {
+        const fid = Number(fidAttr);
+        const folded = !!(hasFolded && foldedIds.has(fid));
+        row.classList.toggle("is-folded", folded);
+        const btn = row.querySelector(".fold-btn");
+        if (btn) {
+          btn.textContent = folded ? "▸" : "▾";
+          btn.setAttribute("aria-expanded", folded ? "false" : "true");
+          btn.setAttribute("aria-label", folded ? "展开节点" : "折叠节点");
+        }
+      }
+      const anc = row.dataset.ancestors;
+      let hidden = false;
+      if (anc && foldedList) {
+        for (let j = 0; j < foldedList.length; j++) {
+          if (anc.indexOf("," + foldedList[j] + ",") !== -1) {
+            hidden = true;
+            break;
+          }
+        }
+      }
+      row.classList.toggle("folded-child", hidden);
+    }
+  }
+
+  function toggleInlineFold(container, foldId, forceExpand) {
+    if (!container || !isFinite(foldId)) return;
+    if (!container._locusFolded) container._locusFolded = new Set();
+    if (forceExpand || container._locusFolded.has(foldId)) container._locusFolded.delete(foldId);
+    else container._locusFolded.add(foldId);
+    applyFoldStateToContainer(container, container._locusFolded);
   }
 
   function kvTable(entries) {
@@ -3347,9 +3514,12 @@
           fieldDetailSection(rec.id) +
           '<div class="subh">响应头</div>' + kvTable(resHeaders) +
           '<div class="sec-h subline"><span>响应体</span>' +
-            copyButton("copy-result", rec.id, "复制请求结果", !!resultText, "无响应结果") +
+            '<div class="sec-actions">' +
+              copyButton("copy-result", rec.id, "复制请求结果", !!resultText, "无响应结果") +
+              expandButton(rec.id, !!resultText) +
+            "</div>" +
           "</div>" +
-          (resultText ? '<div class="pre">' + esc(resultText) + "</div>" : prettyBody(rec.responseBody, rec.responseBodyTruncated)) +
+          renderResponsePreview(rec) +
         "</div>" +
       "</div>"
     );
@@ -3934,22 +4104,21 @@
         setFieldMenuOpen(fieldTrigger.getAttribute("aria-expanded") !== "true");
         return;
       }
+      const foldBtn = e.target.closest(".fold-btn");
+      if (foldBtn) {
+        const container = foldBtn.closest(".code-lines");
+        toggleInlineFold(container, Number(foldBtn.dataset.fold), false);
+        return;
+      }
+      const foldSummary = e.target.closest("[data-fold-expand]");
+      if (foldSummary) {
+        const container = foldSummary.closest(".code-lines");
+        toggleInlineFold(container, Number(foldSummary.getAttribute("data-fold-expand")), true);
+        return;
+      }
       const btn = e.target.closest("button");
       const row = e.target.closest(".row");
       const srow = e.target.closest(".srow");
-      const toggle = e.target.closest(".j-toggle");
-      if (toggle) {
-        const open = toggle.getAttribute("data-open") === "1";
-        toggle.setAttribute("data-open", open ? "0" : "1");
-        toggle.textContent = open ? "[+]" : "[-]";
-        const box = (function () {
-          let n = toggle.nextElementSibling;
-          while (n && !n.classList.contains("j-children")) n = n.nextElementSibling;
-          return n;
-        })();
-        if (box) box.classList.toggle("closed", open);
-        return;
-      }
       if (btn) {
         const act = btn.dataset.act;
         const view = btn.dataset.view;
@@ -3991,15 +4160,16 @@
             toast(act === "copy-params" ? "无请求参数" : "无响应结果");
             return;
           }
-          const previous = btn.textContent;
-          btn.textContent = "已复制";
-          btn.classList.add("copied");
-          clearTimeout(btn._locusFlash);
-          btn._locusFlash = setTimeout(function () {
-            btn.textContent = previous;
-            btn.classList.remove("copied");
-          }, 900);
+          flashCopiedButton(btn);
           copyText(text, act === "copy-params" ? "已复制请求参数" : "已复制请求结果");
+          return;
+        }
+        if (act === "expand-result") {
+          if (btn.disabled) return;
+          const id = btn.getAttribute("data-id") || state.selectedId;
+          const rec = state.records.find(function (r) { return r.id === id; }) || null;
+          if (!rec) { toast("无响应结果"); return; }
+          openResponseModal(rec, btn);
           return;
         }
         if (act === "curl") {
@@ -4026,6 +4196,439 @@
         else renderPanel(false);
       }
     });
+  }
+
+  /* -------------------- response modal -------------------- */
+
+  const modalState = {
+    open: false,
+    bound: false,
+    record: null,
+    info: null,
+    jsonModel: null,
+    rawModel: null,
+    viewMode: "formatted",
+    wrap: true,
+    query: "",
+    matches: [],
+    activeMatch: 0,
+    foldedIds: new Set(),
+    triggerEl: null,
+    searchTimer: null
+  };
+
+  function flashCopiedButton(btn) {
+    if (!btn) return;
+    if (!btn._locusLabel) btn._locusLabel = btn.textContent;
+    btn.textContent = "已复制";
+    btn.classList.add("copied");
+    clearTimeout(btn._locusFlash);
+    btn._locusFlash = setTimeout(function () {
+      btn.textContent = btn._locusLabel;
+      btn.classList.remove("copied");
+    }, 900);
+  }
+
+  function activeModalModel() {
+    if (!modalState.info) return null;
+    if (modalState.viewMode === "formatted" && modalState.info.isJson && modalState.jsonModel) {
+      return modalState.jsonModel;
+    }
+    return modalState.rawModel;
+  }
+
+  function modalCanFold() {
+    return !!(
+      modalState.viewMode === "formatted" &&
+      modalState.info &&
+      modalState.info.isJson &&
+      modalState.jsonModel &&
+      modalState.jsonModel.foldCount > 0
+    );
+  }
+
+  function syncModalFoldButton() {
+    const backdrop = state.host && state.host.shadowRoot && state.host.shadowRoot.querySelector(".res-modal-backdrop");
+    if (!backdrop) return;
+    const foldBtn = backdrop.querySelector("[data-act=modal-toggle-fold]");
+    if (!foldBtn) return;
+    if (!modalCanFold()) {
+      foldBtn.hidden = true;
+      return;
+    }
+    foldBtn.hidden = false;
+    const viewApi = globalThis.LocusResponseView;
+    const targets = viewApi ? viewApi.collapseAllTargets(modalState.jsonModel) : [];
+    const allFolded = targets.length > 0 && targets.every(function (id) { return modalState.foldedIds.has(id); });
+    foldBtn.textContent = allFolded ? "全部展开" : "全部折叠";
+    foldBtn.dataset.state = allFolded ? "folded" : "expanded";
+  }
+
+  function syncModalSearchUi() {
+    const backdrop = state.host && state.host.shadowRoot && state.host.shadowRoot.querySelector(".res-modal-backdrop");
+    if (!backdrop) return;
+    const countEl = backdrop.querySelector("[data-role=modal-match-count]");
+    const navEl = backdrop.querySelector("[data-role=modal-match-nav]");
+    if (!countEl || !navEl) return;
+    const hasQuery = modalState.query.length > 0;
+    const total = modalState.matches.length;
+    countEl.hidden = !hasQuery;
+    navEl.hidden = !hasQuery;
+    if (!hasQuery) return;
+    countEl.textContent = total ? (modalState.activeMatch + 1) + " / " + total : "0 / 0";
+    countEl.classList.toggle("empty", total === 0);
+    navEl.querySelectorAll("button").forEach(function (b) { b.disabled = total === 0; });
+  }
+
+  function syncModalToolbarAndFooter() {
+    const backdrop = state.host && state.host.shadowRoot && state.host.shadowRoot.querySelector(".res-modal-backdrop");
+    if (!backdrop || !modalState.record || !modalState.info) return;
+    const model = activeModalModel();
+    backdrop.querySelectorAll("[data-modal-view]").forEach(function (b) {
+      b.classList.toggle("on", b.dataset.modalView === modalState.viewMode);
+    });
+    const wrapBtn = backdrop.querySelector("[data-act=modal-toggle-wrap]");
+    if (wrapBtn) {
+      wrapBtn.classList.toggle("on", modalState.wrap);
+      wrapBtn.setAttribute("aria-pressed", modalState.wrap ? "true" : "false");
+    }
+    syncModalFoldButton();
+    syncModalSearchUi();
+    const footStats = backdrop.querySelector("[data-role=modal-foot-stats]");
+    if (footStats && model) {
+      const kindLabel = modalState.info.isJson
+        ? (modalState.viewMode === "formatted" ? "JSON" : "原文")
+        : "文本";
+      footStats.textContent = kindLabel + " · " + model.lines.length + " 行 · " + byteSize(responseBytes(modalState.record));
+    }
+  }
+
+  function revealMatchInModal(matchIndex) {
+    const backdrop = state.host && state.host.shadowRoot && state.host.shadowRoot.querySelector(".res-modal-backdrop");
+    if (!backdrop || !modalState.matches.length) return;
+    const match = modalState.matches[matchIndex];
+    const model = activeModalModel();
+    const codeEl = backdrop.querySelector("[data-role=modal-code]");
+    if (!match || !model || !codeEl) return;
+    const line = model.lines[match.lineIndex];
+    if (modalCanFold() && line && line.ancestors && line.ancestors.length) {
+      let changed = false;
+      for (let i = 0; i < line.ancestors.length; i++) {
+        if (modalState.foldedIds.delete(line.ancestors[i])) changed = true;
+      }
+      if (changed) {
+        applyFoldStateToContainer(codeEl, modalState.foldedIds);
+        syncModalFoldButton();
+      }
+    }
+    const target = codeEl.querySelector('mark.hl[data-match-idx="' + matchIndex + '"]');
+    if (target && target.scrollIntoView) {
+      target.scrollIntoView({ block: "center", inline: "nearest" });
+    }
+  }
+
+  function renderModalCode(scrollToActive) {
+    const backdrop = state.host && state.host.shadowRoot && state.host.shadowRoot.querySelector(".res-modal-backdrop");
+    const viewApi = globalThis.LocusResponseView;
+    if (!backdrop || !viewApi || !modalState.info) return;
+    const codeEl = backdrop.querySelector("[data-role=modal-code]");
+    const model = activeModalModel();
+    if (!codeEl || !model) return;
+    const enableFold = modalCanFold();
+    const rendered = viewApi.renderLinesHtml(model, {
+      showLineNumbers: true,
+      enableFold: enableFold,
+      foldedIds: enableFold ? modalState.foldedIds : null,
+      query: modalState.query,
+      activeMatchIndex: modalState.activeMatch
+    });
+    modalState.matches = rendered.matches;
+    modalState.activeMatch = rendered.activeMatchIndex >= 0 ? rendered.activeMatchIndex : 0;
+    codeEl.className = "code-lines " + (modalState.wrap ? "wrap" : "nowrap") + (enableFold ? " has-fold" : "");
+    codeEl.innerHTML = rendered.html;
+    syncModalToolbarAndFooter();
+    if (scrollToActive && modalState.matches.length) {
+      revealMatchInModal(modalState.activeMatch);
+    }
+  }
+
+  function jumpModalMatch(delta) {
+    const backdrop = state.host && state.host.shadowRoot && state.host.shadowRoot.querySelector(".res-modal-backdrop");
+    if (!backdrop || !modalState.matches.length) return;
+    const codeEl = backdrop.querySelector("[data-role=modal-code]");
+    if (!codeEl) return;
+    const total = modalState.matches.length;
+    modalState.activeMatch = ((modalState.activeMatch + delta) % total + total) % total;
+    codeEl.querySelectorAll("mark.hl.active").forEach(function (el) { el.classList.remove("active"); });
+    codeEl.querySelectorAll('mark.hl[data-match-group="' + modalState.activeMatch + '"]').forEach(function (el) {
+      el.classList.add("active");
+    });
+    syncModalSearchUi();
+    revealMatchInModal(modalState.activeMatch);
+  }
+
+  function responseModalSkeleton(rec, info) {
+    const full = rec.url || "";
+    const shown = displayUrl(full);
+    const sc = statusClass(rec.status, rec.error);
+    const statusText = rec.error && !rec.status ? "ERR" : String(rec.status || "—");
+    const closeSvg = icon('<path d="M7 7l10 10M17 7L7 17"/>');
+    const searchSvg = '<svg viewBox="0 0 24 24" width="13" height="13" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>';
+    const upSvg = '<svg viewBox="0 0 24 24" width="12" height="12" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 15l-6-6-6 6"/></svg>';
+    const downSvg = '<svg viewBox="0 0 24 24" width="12" height="12" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>';
+    const wrapSvg = '<svg viewBox="0 0 24 24" width="13" height="13" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h15a3 3 0 1 1 0 6h-4"/><path d="M16 16l-2 2 2 2M3 18h7"/></svg>';
+    const jsonControls = info.isJson
+      ? '<div class="tabs" role="tablist" aria-label="响应体显示模式">' +
+          '<button type="button" role="tab" data-modal-view="formatted" class="on">格式化</button>' +
+          '<button type="button" role="tab" data-modal-view="raw">原文</button>' +
+        "</div>" +
+        '<button type="button" class="modal-tool-btn" data-act="modal-toggle-fold" data-state="expanded">全部折叠</button>'
+      : "";
+    return (
+      '<div class="res-modal" role="dialog" aria-modal="true" aria-label="响应体详情" tabindex="-1">' +
+        '<div class="res-modal-head">' +
+          '<div class="res-modal-meta">' +
+            '<div class="res-modal-title-row">' +
+              "<h2>响应体</h2>" +
+              '<span class="chip ' + esc((rec.method || "").toLowerCase()) + '">' + esc(rec.method || "GET") + "</span>" +
+              '<span class="chip ' + sc + '">' + esc(statusText) + "</span>" +
+              '<span class="res-modal-stats">' + esc(String(rec.duration || 0)) + " ms · " + esc(byteSize(responseBytes(rec))) + "</span>" +
+            "</div>" +
+            '<div class="res-modal-url" title="' + esc(full) + '">' + esc(shown) + "</div>" +
+          "</div>" +
+          '<div class="res-modal-head-actions">' +
+            '<button type="button" class="btn res-modal-copy" data-act="modal-copy-result">复制请求结果</button>' +
+            '<button type="button" class="icon-btn" data-act="modal-close" data-tip="关闭 (Esc)" aria-label="关闭弹窗">' + closeSvg + "</button>" +
+          "</div>" +
+        "</div>" +
+        '<div class="res-modal-bar">' +
+          '<div class="res-search">' +
+            searchSvg +
+            '<input type="search" data-role="modal-search" placeholder="搜索字段名或内容…" aria-label="搜索响应体内容" />' +
+            '<span class="res-search-count" data-role="modal-match-count" hidden></span>' +
+            '<span class="res-search-nav" data-role="modal-match-nav" hidden>' +
+              '<button type="button" data-act="modal-prev-match" data-tip="上一个 (Shift+Enter)" aria-label="上一个匹配">' + upSvg + "</button>" +
+              '<button type="button" data-act="modal-next-match" data-tip="下一个 (Enter)" aria-label="下一个匹配">' + downSvg + "</button>" +
+            "</span>" +
+          "</div>" +
+          '<div class="res-modal-tools">' +
+            jsonControls +
+            '<button type="button" class="wrap-btn on" data-act="modal-toggle-wrap" aria-pressed="true">' + wrapSvg + "<span>自动换行</span></button>" +
+          "</div>" +
+        "</div>" +
+        '<div class="res-modal-body">' +
+          '<div class="code-lines wrap" data-role="modal-code"></div>' +
+        "</div>" +
+        '<footer class="res-modal-foot">' +
+          '<div class="res-modal-foot-left">' +
+            '<span data-role="modal-foot-stats"></span>' +
+            (rec.responseBodyTruncated ? '<span class="res-modal-warn">超过 200KB，已截断显示</span>' : "") +
+          "</div>" +
+          "<div>按 <kbd>Esc</kbd> 或点击遮罩关闭</div>" +
+        "</footer>" +
+      "</div>"
+    );
+  }
+
+  function closeResponseModal(restoreFocus) {
+    if (!modalState.open) return;
+    clearTimeout(modalState.searchTimer);
+    modalState.searchTimer = null;
+    modalState.open = false;
+    const trigger = modalState.triggerEl;
+    modalState.record = null;
+    modalState.info = null;
+    modalState.jsonModel = null;
+    modalState.rawModel = null;
+    modalState.matches = [];
+    modalState.foldedIds = new Set();
+    modalState.triggerEl = null;
+    const backdrop = state.host && state.host.shadowRoot && state.host.shadowRoot.querySelector(".res-modal-backdrop");
+    if (backdrop) {
+      backdrop.hidden = true;
+      backdrop.innerHTML = "";
+    }
+    hideHint();
+    if (restoreFocus && trigger && trigger.isConnected && !trigger.disabled) {
+      try { trigger.focus(); } catch (_) {}
+    }
+  }
+
+  function bindResponseModalOnce() {
+    if (modalState.bound || !isTop) return;
+    const backdrop = shadow().querySelector(".res-modal-backdrop");
+    if (!backdrop) return;
+    modalState.bound = true;
+    bindActionHints(backdrop);
+
+    let backdropDown = false;
+    backdrop.addEventListener("pointerdown", function (e) {
+      backdropDown = e.target === backdrop;
+    });
+    backdrop.addEventListener("click", function (e) {
+      if (backdropDown && e.target === backdrop) {
+        backdropDown = false;
+        closeResponseModal(true);
+        return;
+      }
+      backdropDown = false;
+
+      const foldBtn = e.target.closest(".fold-btn");
+      if (foldBtn) {
+        const fid = Number(foldBtn.dataset.fold);
+        if (isFinite(fid)) {
+          if (modalState.foldedIds.has(fid)) modalState.foldedIds.delete(fid);
+          else modalState.foldedIds.add(fid);
+          applyFoldStateToContainer(backdrop.querySelector("[data-role=modal-code]"), modalState.foldedIds);
+          syncModalFoldButton();
+        }
+        return;
+      }
+      const foldSummary = e.target.closest("[data-fold-expand]");
+      if (foldSummary) {
+        const fid = Number(foldSummary.getAttribute("data-fold-expand"));
+        if (isFinite(fid)) {
+          modalState.foldedIds.delete(fid);
+          applyFoldStateToContainer(backdrop.querySelector("[data-role=modal-code]"), modalState.foldedIds);
+          syncModalFoldButton();
+        }
+        return;
+      }
+      const btn = e.target.closest("button");
+      if (!btn) return;
+      const view = btn.dataset.modalView;
+      if (view && modalState.info && modalState.info.isJson && view !== modalState.viewMode) {
+        modalState.viewMode = view;
+        modalState.activeMatch = 0;
+        renderModalCode(true);
+        return;
+      }
+      const act = btn.dataset.act;
+      if (act === "modal-close") {
+        closeResponseModal(true);
+        return;
+      }
+      if (act === "modal-copy-result") {
+        const rec = modalState.record;
+        const text = rec ? formatResponseBody(rec) : "";
+        if (!text) { toast("无响应结果"); return; }
+        flashCopiedButton(btn);
+        copyText(text, "已复制请求结果");
+        return;
+      }
+      if (act === "modal-toggle-wrap") {
+        modalState.wrap = !modalState.wrap;
+        const codeEl = backdrop.querySelector("[data-role=modal-code]");
+        if (codeEl) {
+          codeEl.classList.toggle("wrap", modalState.wrap);
+          codeEl.classList.toggle("nowrap", !modalState.wrap);
+        }
+        syncModalToolbarAndFooter();
+        return;
+      }
+      if (act === "modal-toggle-fold") {
+        if (!modalCanFold()) return;
+        const viewApi = globalThis.LocusResponseView;
+        const targets = viewApi ? viewApi.collapseAllTargets(modalState.jsonModel) : [];
+        const allFolded = targets.length > 0 && targets.every(function (id) { return modalState.foldedIds.has(id); });
+        if (allFolded) {
+          modalState.foldedIds.clear();
+        } else {
+          for (let i = 0; i < targets.length; i++) modalState.foldedIds.add(targets[i]);
+        }
+        applyFoldStateToContainer(backdrop.querySelector("[data-role=modal-code]"), modalState.foldedIds);
+        syncModalFoldButton();
+        return;
+      }
+      if (act === "modal-prev-match") {
+        jumpModalMatch(-1);
+        return;
+      }
+      if (act === "modal-next-match") {
+        jumpModalMatch(1);
+      }
+    });
+
+    backdrop.addEventListener("input", function (e) {
+      if (e.target && e.target.dataset.role === "modal-search") {
+        modalState.query = e.target.value;
+        modalState.activeMatch = 0;
+        clearTimeout(modalState.searchTimer);
+        const model = activeModalModel();
+        const delay = model && model.lines.length > 1000 ? 120 : 0;
+        if (delay) {
+          modalState.searchTimer = setTimeout(function () { renderModalCode(true); }, delay);
+        } else {
+          renderModalCode(true);
+        }
+      }
+    });
+
+    backdrop.addEventListener("keydown", function (e) {
+      if (e.target && e.target.dataset.role === "modal-search" && e.key === "Enter") {
+        e.preventDefault();
+        jumpModalMatch(e.shiftKey ? -1 : 1);
+      }
+    });
+
+    document.addEventListener("keydown", function (e) {
+      if (!modalState.open) return;
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        closeResponseModal(true);
+        return;
+      }
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && (e.key === "f" || e.key === "F")) {
+        const search = backdrop.querySelector("[data-role=modal-search]");
+        if (search) {
+          e.preventDefault();
+          e.stopPropagation();
+          search.focus();
+          search.select();
+        }
+      }
+    }, true);
+  }
+
+  function openResponseModal(rec, triggerEl) {
+    if (!isTop || !rec) return;
+    const viewApi = globalThis.LocusResponseView;
+    if (!viewApi) return;
+    const info = viewApi.analyze(rec.responseBody);
+    if (info.isEmpty) {
+      toast("无响应结果");
+      return;
+    }
+    ensureHost();
+    bindResponseModalOnce();
+    hideHint();
+    state.ctxOpenedAt = 0;
+    hideCtx(true);
+    setFieldMenuOpen(false);
+    setAnnotateMenuOpen(false);
+
+    modalState.open = true;
+    modalState.record = rec;
+    modalState.info = info;
+    modalState.jsonModel = info.isJson ? viewApi.buildJsonLines(info.parsed) : null;
+    modalState.rawModel = viewApi.buildPlainLines(info.rawText);
+    modalState.viewMode = info.isJson ? "formatted" : "raw";
+    modalState.wrap = true;
+    modalState.query = "";
+    modalState.matches = [];
+    modalState.activeMatch = 0;
+    modalState.foldedIds = new Set();
+    modalState.triggerEl = triggerEl || null;
+
+    const backdrop = shadow().querySelector(".res-modal-backdrop");
+    backdrop.innerHTML = responseModalSkeleton(rec, info);
+    backdrop.hidden = false;
+    renderModalCode(false);
+    const dialog = backdrop.querySelector(".res-modal");
+    if (dialog) {
+      try { dialog.focus({ preventScroll: true }); } catch (_) {}
+    }
   }
 
   function renderPanel(forceOpen) {
@@ -4366,7 +4969,7 @@
         e.stopPropagation();
         return;
       }
-      if (pathHasClass(e, "panel") || pathHasClass(e, "tooltip")) {
+      if (pathHasClass(e, "panel") || pathHasClass(e, "res-modal-backdrop") || pathHasClass(e, "tooltip")) {
         state.ctxOpenedAt = 0;
         hideCtx(true);
         e.stopPropagation();
@@ -4429,7 +5032,7 @@
     }, true);
     document.addEventListener("pointerup", function (e) {
       if (e.button !== 2 || e.__locusCtxHandled) return;
-      if (["panel", "tooltip", "ctx", "field-card", "field-column-status"].some(function (name) { return pathHasClass(e, name); })) return;
+      if (["panel", "res-modal-backdrop", "tooltip", "ctx", "field-card", "field-column-status"].some(function (name) { return pathHasClass(e, name); })) return;
       const hit = state.annotateOn ? regionTargetFromEvent(e) : null;
       const fieldHit = fieldFromPoint(e.clientX, e.clientY);
       if (hit && hit.box && openBoxMenu(hit.box, e.clientX, e.clientY, e)) {
@@ -4563,6 +5166,7 @@
       ensureHost();
       renderPanel(true);
     } else if (state.host) {
+      closeResponseModal(false);
       shadow().querySelector(".panel").hidden = true;
       hideHint();
     }
@@ -4588,6 +5192,7 @@
     matchedNodes.clear();
     state.ctxOpenedAt = 0;
     hideCtx(true);
+    closeResponseModal(false);
     closeFieldCard();
     refreshFieldDisplay();
     clearTimeout(mutTimer);

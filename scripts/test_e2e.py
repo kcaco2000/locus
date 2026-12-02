@@ -16,6 +16,7 @@ from playwright.sync_api import sync_playwright
 ROOT = Path(__file__).resolve().parents[1]
 EXT = str(ROOT / "locus")
 SHOT = ROOT / "screenshots"
+ARTIFACTS = Path("/opt/cursor/artifacts") if os.access("/opt/cursor", os.W_OK) else SHOT
 USER_DATA = Path("/tmp/ra-e2e-profile")
 PORT = int(os.environ.get("RA_TEST_PORT", "8765"))
 BASE = f"http://127.0.0.1:{PORT}"
@@ -664,6 +665,9 @@ def run_url_rule_unit_tests() -> None:
     duration = subprocess.run(["node", str(ROOT / "scripts" / "test_duration.js")], text=True)
     if duration.returncode != 0:
         raise RuntimeError("duration unit tests failed")
+    response_view = subprocess.run(["node", str(ROOT / "scripts" / "test_response_view.js")], text=True)
+    if response_view.returncode != 0:
+        raise RuntimeError("response view unit tests failed")
 
 
 def format_duration(ms) -> str:
@@ -749,7 +753,7 @@ def exercise_panel_resize(context, check) -> None:
             str(right),
         )
         panel_box = panel.bounding_box()
-        page.screenshot(path="/opt/cursor/artifacts/resize-hover-right.png", clip={
+        page.screenshot(path=str(ARTIFACTS / "resize-hover-right.png"), clip={
             "x": max(0, panel_box["x"] - 8),
             "y": max(0, panel_box["y"] - 8),
             "width": panel_box["width"] + 24,
@@ -764,7 +768,7 @@ def exercise_panel_resize(context, check) -> None:
             str(top),
         )
         panel_box = panel.bounding_box()
-        page.screenshot(path="/opt/cursor/artifacts/resize-hover-top.png", clip={
+        page.screenshot(path=str(ARTIFACTS / "resize-hover-top.png"), clip={
             "x": max(0, panel_box["x"] - 8),
             "y": max(0, panel_box["y"] - 36),
             "width": panel_box["width"] + 16,
@@ -782,7 +786,7 @@ def exercise_panel_resize(context, check) -> None:
         )
         foot = page.locator("locus-root .panel-foot").bounding_box()
         page.mouse.move(24, 24)
-        page.screenshot(path="/opt/cursor/artifacts/footer-reload-version.png", clip={
+        page.screenshot(path=str(ARTIFACTS / "footer-reload-version.png"), clip={
             "x": max(0, foot["x"]),
             "y": max(0, foot["y"] - 4),
             "width": foot["width"],
@@ -1001,7 +1005,7 @@ def exercise_url_rules(context, check) -> None:
     bar_box = demo.locator("locus-root .urlbar").bounding_box()
     check("copy_api_urlbar_visible", bool(bar_box and bar_box["width"] > 40), str(bar_box))
     demo.screenshot(
-        path="/opt/cursor/artifacts/detail-url-two-buttons.png",
+        path=str(ARTIFACTS / "detail-url-two-buttons.png"),
         clip={
             "x": bar_box["x"],
             "y": bar_box["y"],
@@ -1036,7 +1040,7 @@ def exercise_url_rules(context, check) -> None:
     )
     toast_box = demo.locator("locus-root .toast").bounding_box()
     demo.screenshot(
-        path="/opt/cursor/artifacts/copy-api-address-toast.png",
+        path=str(ARTIFACTS / "copy-api-address-toast.png"),
         clip={
             "x": max(0, toast_box["x"] - 24),
             "y": max(0, toast_box["y"] - 24),
@@ -1180,7 +1184,7 @@ def main() -> int:
             page.locator("locus-root [data-role=version]").wait_for()
             check(
                 "panel_footer_version",
-                page.locator("locus-root [data-role=version]").inner_text().strip() == "版本 1.15.0",
+                page.locator("locus-root [data-role=version]").inner_text().strip() == "版本 1.16.0",
                 page.locator("locus-root [data-role=version]").inner_text(),
             )
             check(
@@ -1247,7 +1251,7 @@ def main() -> int:
             page.wait_for_timeout(150)
             tool_box = page.locator("locus-root .toolrow").bounding_box()
             page.screenshot(
-                path="/opt/cursor/artifacts/toolbar-annotate-closed.png",
+                path=str(ARTIFACTS / "toolbar-annotate-closed.png"),
                 clip={
                     "x": max(0, tool_box["x"] - 8),
                     "y": max(0, tool_box["y"] - 8),
@@ -1274,7 +1278,7 @@ def main() -> int:
             )
             menu_box = annotate_menu.bounding_box()
             page.screenshot(
-                path="/opt/cursor/artifacts/toolbar-annotate-menu.png",
+                path=str(ARTIFACTS / "toolbar-annotate-menu.png"),
                 clip={
                     "x": max(0, tool_box["x"] - 8),
                     "y": max(0, tool_box["y"] - 8),
@@ -1301,7 +1305,7 @@ def main() -> int:
             )
             panel_box = page.locator("locus-root .panel").bounding_box()
             page.screenshot(
-                path="/opt/cursor/artifacts/panel-footer.png",
+                path=str(ARTIFACTS / "panel-footer.png"),
                 clip={
                     "x": max(0, panel_box["x"]),
                     "y": max(0, panel_box["y"]),
@@ -1384,7 +1388,7 @@ def main() -> int:
             page.wait_for_timeout(200)
             tool_box = page.locator("locus-root .toolrow").bounding_box()
             page.screenshot(
-                path="/opt/cursor/artifacts/toolbar-field-mode.png",
+                path=str(ARTIFACTS / "toolbar-field-mode.png"),
                 clip={
                     "x": max(0, tool_box["x"] - 8),
                     "y": max(0, tool_box["y"] - 8),
@@ -1412,7 +1416,7 @@ def main() -> int:
             open_box = page.locator("locus-root .toolrow").bounding_box()
             menu_box = menu.bounding_box()
             page.screenshot(
-                path="/opt/cursor/artifacts/toolbar-field-mode-menu.png",
+                path=str(ARTIFACTS / "toolbar-field-mode-menu.png"),
                 clip={
                     "x": max(0, open_box["x"] - 8),
                     "y": max(0, open_box["y"] - 8),
@@ -1703,7 +1707,7 @@ def main() -> int:
             )
             default_fit = counts_fully_visible()
             check("panel_counts_fits_default", default_fit.get("ok") is True, str(default_fit))
-            page.locator("locus-root .panel-head").screenshot(path="/opt/cursor/artifacts/panel-header-counts.png")
+            page.locator("locus-root .panel-head").screenshot(path=str(ARTIFACTS / "panel-header-counts.png"))
 
             page.screenshot(path=str(SHOT / "annotations-and-panel.png"), full_page=False)
             print("wrote", SHOT / "annotations-and-panel.png")
@@ -1770,7 +1774,7 @@ def main() -> int:
             )
             narrow_fit = counts_fully_visible()
             check("panel_counts_fits_narrow", narrow_fit.get("ok") is True, str(narrow_fit))
-            page.locator("locus-root .panel-head").screenshot(path="/opt/cursor/artifacts/panel-header-counts-narrow.png")
+            page.locator("locus-root .panel-head").screenshot(path=str(ARTIFACTS / "panel-header-counts-narrow.png"))
             page.wait_for_function(
                 """() => document.querySelector('locus-root')?.getAttribute('data-locus-stacked') === '1'""",
                 timeout=3000,
@@ -2303,6 +2307,255 @@ def main() -> int:
                 and "\n" in copied_result_text,
                 copied_result_text[:300],
             )
+
+            # Verify expand button placement, icon-only shape, hover tooltip, and inline JSON highlighting/folding.
+            expand_meta = page.evaluate(
+                """() => {
+                  const root = document.querySelector('locus-root')?.shadowRoot;
+                  const lines = [...(root?.querySelectorAll('.sec-h') || [])];
+                  const bodyLine = lines.find((line) => line.querySelector('span')?.textContent === '响应体');
+                  const copyBtn = bodyLine?.querySelector('button[data-act=copy-result]');
+                  const expandBtn = bodyLine?.querySelector('button[data-act=expand-result]');
+                  if (!copyBtn || !expandBtn) return { ok: false };
+                  const cr = copyBtn.getBoundingClientRect();
+                  const er = expandBtn.getBoundingClientRect();
+                  const pre = root?.querySelector('.details .pre.res-code');
+                  return {
+                    ok: true,
+                    rightOfCopy: er.left >= cr.right + 2,
+                    sameRow: Math.abs(er.top - cr.top) <= 2 && Math.abs(er.height - cr.height) <= 2,
+                    squareIcon: Math.abs(er.width - er.height) <= 2 && expandBtn.textContent.trim() === '' && !!expandBtn.querySelector('svg'),
+                    tipAttr: expandBtn.getAttribute('data-tip') || '',
+                    hasSyntax: !!(pre && pre.querySelector('.j-key') && pre.querySelector('.j-str') && pre.querySelector('.j-num')),
+                    foldBtns: pre ? pre.querySelectorAll('.fold-btn').length : 0,
+                  };
+                }"""
+            )
+            check(
+                "expand_button_layout_and_inline_json",
+                expand_meta.get("ok")
+                and expand_meta.get("rightOfCopy")
+                and expand_meta.get("sameRow")
+                and expand_meta.get("squareIcon")
+                and expand_meta.get("tipAttr") == "放大查看"
+                and expand_meta.get("hasSyntax")
+                and expand_meta.get("foldBtns", 0) >= 2,
+                json.dumps(expand_meta, ensure_ascii=False),
+            )
+            page.locator("locus-root button[data-act=expand-result]").hover()
+            page.locator("locus-root .hint").wait_for(state="visible", timeout=3000)
+            expand_tip = page.locator("locus-root .hint").inner_text().strip()
+            check("expand_button_hover_tooltip", expand_tip == "放大查看", expand_tip)
+
+            # Inline JSON node folding & summary click unfolding.
+            inline_fold = page.evaluate(
+                """() => {
+                  const root = document.querySelector('locus-root')?.shadowRoot;
+                  const pre = root?.querySelector('.details .pre.res-code');
+                  const btns = [...(pre?.querySelectorAll('.fold-btn') || [])];
+                  const target = btns[1] || btns[0];
+                  if (!target) return { ok: false };
+                  target.click();
+                  const hiddenAfterFold = pre.querySelectorAll('.code-row.folded-child').length;
+                  const summary = pre.querySelector('.code-row.is-folded .fold-summary');
+                  const summaryText = summary ? summary.textContent.trim() : '';
+                  if (summary) summary.click();
+                  const hiddenAfterExpand = pre.querySelectorAll('.code-row.folded-child').length;
+                  return { ok: true, hiddenAfterFold, summaryText, hiddenAfterExpand };
+                }"""
+            )
+            check(
+                "inline_json_fold_toggle",
+                inline_fold.get("ok")
+                and inline_fold.get("hiddenAfterFold", 0) > 0
+                and "项" in inline_fold.get("summaryText", "")
+                and inline_fold.get("hiddenAfterExpand") == 0,
+                json.dumps(inline_fold, ensure_ascii=False),
+            )
+
+            # Open response modal and verify header, line numbers, syntax colors, folding, search, raw/formatted, wrap, copy, and close.
+            page.locator("locus-root button[data-act=expand-result]").click()
+            page.locator("locus-root .res-modal").wait_for(state="visible", timeout=3000)
+            page.wait_for_timeout(150)
+            page.screenshot(path=str(SHOT / "response-modal.png"), full_page=False)
+            print("wrote", SHOT / "response-modal.png")
+
+            modal_info = page.evaluate(
+                """() => {
+                  const root = document.querySelector('locus-root')?.shadowRoot;
+                  const modal = root?.querySelector('.res-modal');
+                  if (!modal) return { ok: false };
+                  return {
+                    ok: true,
+                    url: modal.querySelector('.res-modal-url')?.textContent || '',
+                    lineNumbers: modal.querySelectorAll('.code-ln').length,
+                    syntaxKeys: modal.querySelectorAll('.j-key').length,
+                    foldBtns: modal.querySelectorAll('.fold-btn').length,
+                    footStats: modal.querySelector('[data-role=modal-foot-stats]')?.textContent || '',
+                  };
+                }"""
+            )
+            check(
+                "response_modal_rendered",
+                modal_info.get("ok")
+                and "/api/users" in modal_info.get("url", "")
+                and modal_info.get("lineNumbers", 0) >= 15
+                and modal_info.get("syntaxKeys", 0) >= 5
+                and modal_info.get("foldBtns", 0) >= 2
+                and modal_info.get("footStats", "").startswith("JSON ·"),
+                json.dumps(modal_info, ensure_ascii=False),
+            )
+
+            # Collapse all nested nodes, then verify search auto-unfolds to reveal match.
+            fold_all_btn = page.locator("locus-root button[data-act=modal-toggle-fold]")
+            fold_all_btn.click()
+            folded_state = page.evaluate(
+                """() => {
+                  const root = document.querySelector('locus-root')?.shadowRoot;
+                  const modal = root?.querySelector('.res-modal');
+                  return {
+                    label: modal?.querySelector('button[data-act=modal-toggle-fold]')?.textContent?.trim() || '',
+                    hidden: modal ? modal.querySelectorAll('.code-row.folded-child').length : 0,
+                  };
+                }"""
+            )
+            check(
+                "response_modal_fold_all",
+                folded_state.get("label") == "全部展开" and folded_state.get("hidden", 0) > 0,
+                json.dumps(folded_state, ensure_ascii=False),
+            )
+
+            modal_search = page.locator("locus-root [data-role=modal-search]")
+            modal_search.fill("林晓舟")
+            search_unfold = page.evaluate(
+                """() => {
+                  const root = document.querySelector('locus-root')?.shadowRoot;
+                  const modal = root?.querySelector('.res-modal');
+                  const active = modal?.querySelector('mark.hl.active');
+                  const activeRow = active?.closest('.code-row');
+                  return {
+                    count: modal?.querySelector('[data-role=modal-match-count]')?.textContent?.trim() || '',
+                    activeText: active?.textContent || '',
+                    rowVisible: !!(activeRow && !activeRow.classList.contains('folded-child')),
+                  };
+                }"""
+            )
+            check(
+                "response_modal_search_auto_unfold",
+                search_unfold.get("count") == "1 / 1"
+                and search_unfold.get("activeText") == "林晓舟"
+                and search_unfold.get("rowVisible"),
+                json.dumps(search_unfold, ensure_ascii=False),
+            )
+
+            # Multi-match navigation (next button and Shift+Enter).
+            modal_search.fill("email")
+            count_1 = page.locator("locus-root [data-role=modal-match-count]").inner_text().strip()
+            page.locator("locus-root button[data-act=modal-next-match]").click()
+            count_2 = page.locator("locus-root [data-role=modal-match-count]").inner_text().strip()
+            modal_search.focus()
+            page.keyboard.press("Shift+Enter")
+            count_back = page.locator("locus-root [data-role=modal-match-count]").inner_text().strip()
+            check(
+                "response_modal_search_navigation",
+                count_1 == "1 / 3" and count_2 == "2 / 3" and count_back == "1 / 3",
+                f"{count_1} -> {count_2} -> {count_back}",
+            )
+
+            # Switch between formatted and raw mode, and toggle word wrap.
+            page.locator("locus-root button[data-modal-view=raw]").click()
+            raw_state = page.evaluate(
+                """() => {
+                  const root = document.querySelector('locus-root')?.shadowRoot;
+                  const modal = root?.querySelector('.res-modal');
+                  return {
+                    lines: modal ? modal.querySelectorAll('.code-ln').length : 0,
+                    foldHidden: !!modal?.querySelector('button[data-act=modal-toggle-fold]')?.hidden,
+                    foot: modal?.querySelector('[data-role=modal-foot-stats]')?.textContent || '',
+                    count: modal?.querySelector('[data-role=modal-match-count]')?.textContent?.trim() || '',
+                  };
+                }"""
+            )
+            check(
+                "response_modal_raw_mode",
+                raw_state.get("lines") == 1
+                and raw_state.get("foldHidden")
+                and raw_state.get("foot", "").startswith("原文 · 1 行")
+                and raw_state.get("count") == "1 / 3",
+                json.dumps(raw_state, ensure_ascii=False),
+            )
+            page.locator("locus-root button[data-modal-view=formatted]").click()
+            page.locator("locus-root button[data-act=modal-toggle-wrap]").click()
+            wrap_off = page.evaluate(
+                """() => {
+                  const root = document.querySelector('locus-root')?.shadowRoot;
+                  const code = root?.querySelector('[data-role=modal-code]');
+                  const btn = root?.querySelector('button[data-act=modal-toggle-wrap]');
+                  return !!(code?.classList.contains('nowrap') && btn?.getAttribute('aria-pressed') === 'false');
+                }"""
+            )
+            check("response_modal_wrap_toggle", wrap_off, str(wrap_off))
+
+            # Copy button inside modal copies formatted JSON.
+            page.locator("locus-root button[data-act=modal-copy-result]").click()
+            page.locator("locus-root .toast").wait_for(state="visible", timeout=3000)
+            modal_copied = json.loads(read_clipboard(page))
+            check(
+                "response_modal_copy_result",
+                isinstance(modal_copied.get("users"), list) and len(modal_copied["users"]) == 3,
+                str(modal_copied)[:200],
+            )
+
+            # Escape closes modal while keeping the request panel open.
+            page.keyboard.press("Escape")
+            page.wait_for_function(
+                "() => !!document.querySelector('locus-root')?.shadowRoot?.querySelector('.res-modal-backdrop')?.hidden",
+                timeout=3000,
+            )
+            check(
+                "response_modal_close_escape_keeps_panel",
+                page.locator("locus-root").get_attribute("data-locus-panel") == "1",
+                page.locator("locus-root").get_attribute("data-locus-panel") or "",
+            )
+
+            # Reopen and verify clicking backdrop closes modal.
+            page.locator("locus-root button[data-act=expand-result]").click()
+            page.locator("locus-root .res-modal").wait_for(state="visible", timeout=3000)
+            page.mouse.click(12, 12)
+            page.wait_for_function(
+                "() => !!document.querySelector('locus-root')?.shadowRoot?.querySelector('.res-modal-backdrop')?.hidden",
+                timeout=3000,
+            )
+            check("response_modal_close_backdrop", True, "")
+
+            # Empty 204 response disables expand button alongside copy-result.
+            page.evaluate("() => fetch('/api/empty-check', { method: 'OPTIONS' }).then((r) => r.status)")
+            page.wait_for_function(
+                """() => [...(document.querySelector('locus-root')?.shadowRoot?.querySelectorAll('.row .url') || [])]
+                  .some((el) => (el.textContent || '').includes('/api/empty-check'))""",
+                timeout=4000,
+            )
+            click_exact_url("/api/empty-check")
+            empty_expand = page.evaluate(
+                """() => {
+                  const root = document.querySelector('locus-root')?.shadowRoot;
+                  const copyBtn = root?.querySelector('button[data-act=copy-result]');
+                  const expandBtn = root?.querySelector('button[data-act=expand-result]');
+                  return {
+                    copyDisabled: !!copyBtn?.disabled,
+                    expandDisabled: !!expandBtn?.disabled,
+                    tip: expandBtn?.closest('.tip-wrap')?.getAttribute('data-tip') || '',
+                  };
+                }"""
+            )
+            check(
+                "expand_button_disabled_on_empty_response",
+                empty_expand.get("copyDisabled")
+                and empty_expand.get("expandDisabled")
+                and empty_expand.get("tip") == "无响应结果",
+                json.dumps(empty_expand, ensure_ascii=False),
+            )
+            click_exact_url("/api/users?dept=lab&limit=3")
 
             check("test_page_no_js_error", not errors, str(errors))
 
