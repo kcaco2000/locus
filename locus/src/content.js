@@ -1552,10 +1552,10 @@
     radial-gradient(circle, #c8c2b6 1.1px, transparent 1.2px) 0 0 / 5px 5px;
 }
 .logo {
-  width: 22px; height: 22px; border-radius: 7px; flex: none;
-  background: linear-gradient(145deg, #e85d04, #0f6e68);
-  display: grid; place-items: center; font-size: 12px; font-weight: 800; color: #fff;
+  width: 22px; height: 22px; border-radius: 6px; flex: none;
+  display: grid; place-items: center; overflow: hidden;
 }
+.logo svg { width: 100%; height: 100%; display: block; pointer-events: none; }
 .head-copy { display: flex; flex-direction: column; min-width: 0; flex: 1; }
 .panel-head h1 { font-size: 13px; margin: 0; font-weight: 680; letter-spacing: .01em; }
 .panel-head .counts {
@@ -3750,7 +3750,7 @@ mark.hl.active { background: var(--accent); color: #fff; box-shadow: 0 0 0 1px r
     return (
       '<div class="panel-head">' +
         '<span class="grip" title="拖动面板"></span>' +
-        '<div class="logo">L</div>' +
+        '<div class="logo" aria-hidden="true"><svg viewBox="0 0 128 128" xmlns="http://www.w3.org/2000/svg"><defs><linearGradient id="locus-logo-bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#1e232e"/><stop offset="100%" stop-color="#101218"/></linearGradient><clipPath id="locus-logo-clip"><path d="M24 18 H38 Q44 18 44 24 V84 H104 Q110 84 110 90 V104 Q110 110 104 110 H25 Q18 110 18 103 V24 Q18 18 24 18 Z"/></clipPath></defs><rect width="128" height="128" rx="30" fill="url(#locus-logo-bg)"/><rect x="1.5" y="1.5" width="125" height="125" rx="28.5" fill="none" stroke="rgba(244,241,234,0.16)" stroke-width="3"/><g clip-path="url(#locus-logo-clip)"><rect x="18" y="83" width="92" height="27" fill="#18a89f"/><polygon points="18,18 44,18 44,84 18,110" fill="#f4f1ea"/></g><rect x="60" y="18" width="50" height="50" rx="10" fill="#e85d04"/></svg></div>' +
         '<div class="head-copy"><h1>Locus</h1><span class="counts" data-role="counts"></span></div>' +
         tipBtn("close", "关闭面板", icons.close) +
       "</div>" +

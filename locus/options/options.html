@@ -9,7 +9,26 @@
 <body>
   <main>
     <header>
-      <div class="logo">L</div>
+      <div class="logo" aria-hidden="true">
+        <svg viewBox="0 0 128 128" xmlns="http://www.w3.org/2000/svg">
+          <defs>
+            <linearGradient id="locus-logo-bg" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0%" stop-color="#1e232e" />
+              <stop offset="100%" stop-color="#101218" />
+            </linearGradient>
+            <clipPath id="locus-logo-clip">
+              <path d="M24 18 H38 Q44 18 44 24 V84 H104 Q110 84 110 90 V104 Q110 110 104 110 H25 Q18 110 18 103 V24 Q18 18 24 18 Z" />
+            </clipPath>
+          </defs>
+          <rect width="128" height="128" rx="30" fill="url(#locus-logo-bg)" />
+          <rect x="1.5" y="1.5" width="125" height="125" rx="28.5" fill="none" stroke="rgba(244,241,234,0.16)" stroke-width="3" />
+          <g clip-path="url(#locus-logo-clip)">
+            <rect x="18" y="83" width="92" height="27" fill="#18a89f" />
+            <polygon points="18,18 44,18 44,84 18,110" fill="#f4f1ea" />
+          </g>
+          <rect x="60" y="18" width="50" height="50" rx="10" fill="#e85d04" />
+        </svg>
+      </div>
       <h1>Locus 设置</h1>
     </header>
 
