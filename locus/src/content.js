@@ -61,6 +61,7 @@
     panelWidth: 0,
     panelHeight: 0,
     filters: { q: "", method: "", status: "", minDuration: 0 },
+    collapsedSections: new Set(),
     host: null,
     uiBound: false
   };
@@ -1703,6 +1704,7 @@
 .empty p { margin: 0; font-size: 12px; }
 .details {
   flex: 1 1 auto; min-width: 0; min-height: 0; overflow: auto;
+  scroll-padding-top: 84px;
   border-left: 1px solid var(--line); background: var(--sunken);
 }
 .details > .empty { margin: 48px 16px; }
@@ -1726,6 +1728,21 @@
 .sec { margin-top: 12px; }
 .sec-h { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 11px; color: #cfc8bb; margin-bottom: 6px; font-weight: 650; letter-spacing: .04em; }
 .sec-h.subline { margin-top: 10px; }
+.sec-toggle {
+  appearance: none; border: 0; background: transparent; color: inherit;
+  font: inherit; letter-spacing: inherit; font-weight: inherit;
+  display: inline-flex; align-items: center; gap: 5px;
+  padding: 2px 6px 2px 2px; margin-left: -2px; border-radius: 6px;
+  cursor: pointer; min-width: 0;
+  transition: background .12s ease, color .12s ease;
+}
+.sec-toggle:hover { background: rgba(255,255,255,.07); color: #fff; }
+.sec-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.sec-chevron { flex: none; color: var(--muted); transition: transform .14s ease, color .12s ease; }
+.sec-toggle:hover .sec-chevron { color: var(--ink); }
+.sec-toggle[aria-expanded="false"] .sec-chevron { transform: rotate(-90deg); }
+.sec-count { font-size: 10.5px; font-weight: 500; letter-spacing: 0; color: var(--muted); font-variant-numeric: tabular-nums; }
+.sec-content[hidden] { display: none !important; }
 .sec-actions { display: inline-flex; align-items: center; gap: 6px; flex: none; }
 .sec-h .btn, .url-actions .btn { width: auto; height: 26px; padding: 0 8px; font-size: 11px; letter-spacing: 0; font-weight: 500; border: 1px solid var(--line); background: var(--raised); white-space: nowrap; }
 .sec-h .btn.btn-expand { width: 26px; padding: 0; }
@@ -3415,6 +3432,21 @@ mark.hl.active { background: var(--accent); color: #fff; box-shadow: 0 0 0 1px r
     return m.reason || "";
   }
 
+  function sectionChevronSvg() {
+    return '<svg class="sec-chevron" viewBox="0 0 24 24" width="12" height="12" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>';
+  }
+
+  function collapsibleToggle(section, label, countText) {
+    const collapsed = state.collapsedSections.has(section);
+    return '<button type="button" class="sec-toggle" data-act="toggle-section" data-section="' + esc(section) +
+      '" aria-expanded="' + (collapsed ? "false" : "true") +
+      '" aria-controls="locus-sec-' + esc(section) + '">' +
+      sectionChevronSvg() +
+      "<span>" + esc(label) + "</span>" +
+      (countText ? '<span class="sec-count">' + esc(countText) + "</span>" : "") +
+      "</button>";
+  }
+
   function fieldDetailSection(id) {
     const hits = state.fieldHits.filter(function (h) { return h.recordId === id; });
     if (!hits.length) return "";
@@ -3428,7 +3460,13 @@ mark.hl.active { background: var(--accent); color: #fff; box-shadow: 0 0 0 1px r
       rows.push([h.path, h.text]);
       if (rows.length >= 12) break;
     }
-    return '<div class="sec"><div class="sec-h">字段路径</div>' + kvTable(rows) + "</div>";
+    const collapsed = state.collapsedSections.has("field-paths");
+    return '<div class="sec" data-section-block="field-paths">' +
+      '<div class="sec-h">' + collapsibleToggle("field-paths", "字段路径", rows.length + " 项") + "</div>" +
+      '<div class="sec-content" id="locus-sec-field-paths"' + (collapsed ? " hidden" : "") + ">" +
+        kvTable(rows) +
+      "</div>" +
+    "</div>";
   }
 
   function displayUrl(url) {
@@ -3500,7 +3538,14 @@ mark.hl.active { background: var(--accent); color: #fff; box-shadow: 0 0 0 1px r
           copyButton("copy-params", rec.id, "复制请求参数", paramsText != null, "无请求参数") +
         "</div>" +
           (paramsText == null ? '<div class="empty" style="padding:8px 0">（无）</div>' : '<div class="pre">' + esc(paramsText) + "</div>") +
-          '<div class="subh">请求头</div>' + kvTable(headers) +
+          '<div class="sec-block" data-section-block="request-headers">' +
+            '<div class="sec-h subline">' +
+              collapsibleToggle("request-headers", "请求头", headers.length ? headers.length + " 项" : "") +
+            "</div>" +
+            '<div class="sec-content" id="locus-sec-request-headers"' + (state.collapsedSections.has("request-headers") ? " hidden" : "") + ">" +
+              kvTable(headers) +
+            "</div>" +
+          "</div>" +
         "</div>" +
         '<div class="sec"><div class="sec-h"><span>响应结果</span></div>' +
           '<div class="res-meta">' +
@@ -3512,14 +3557,26 @@ mark.hl.active { background: var(--accent); color: #fff; box-shadow: 0 0 0 1px r
           '<div class="reason">' + esc(reasonText(rec.id)) + " · 来源 " + esc(rec.initiator || "") + "</div>" +
           (rec.error ? '<div class="reason" style="color:#ff7a45">错误：' + esc(rec.error) + "</div>" : "") +
           fieldDetailSection(rec.id) +
-          '<div class="subh">响应头</div>' + kvTable(resHeaders) +
-          '<div class="sec-h subline"><span>响应体</span>' +
-            '<div class="sec-actions">' +
-              copyButton("copy-result", rec.id, "复制请求结果", !!resultText, "无响应结果") +
-              expandButton(rec.id, !!resultText) +
+          '<div class="sec-block" data-section-block="response-headers">' +
+            '<div class="sec-h subline">' +
+              collapsibleToggle("response-headers", "响应头", resHeaders.length ? resHeaders.length + " 项" : "") +
+            "</div>" +
+            '<div class="sec-content" id="locus-sec-response-headers"' + (state.collapsedSections.has("response-headers") ? " hidden" : "") + ">" +
+              kvTable(resHeaders) +
             "</div>" +
           "</div>" +
-          renderResponsePreview(rec) +
+          '<div class="sec-block" data-section-block="response-body">' +
+            '<div class="sec-h subline">' +
+              collapsibleToggle("response-body", "响应体", "") +
+              '<div class="sec-actions">' +
+                copyButton("copy-result", rec.id, "复制请求结果", !!resultText, "无响应结果") +
+                expandButton(rec.id, !!resultText) +
+              "</div>" +
+            "</div>" +
+            '<div class="sec-content" id="locus-sec-response-body"' + (state.collapsedSections.has("response-body") ? " hidden" : "") + ">" +
+              renderResponsePreview(rec) +
+            "</div>" +
+          "</div>" +
         "</div>" +
       "</div>"
     );
@@ -4162,6 +4219,18 @@ mark.hl.active { background: var(--accent); color: #fff; box-shadow: 0 0 0 1px r
           }
           flashCopiedButton(btn);
           copyText(text, act === "copy-params" ? "已复制请求参数" : "已复制请求结果");
+          return;
+        }
+        if (act === "toggle-section") {
+          const section = btn.dataset.section;
+          if (!section) return;
+          const collapsed = !state.collapsedSections.has(section);
+          if (collapsed) state.collapsedSections.add(section);
+          else state.collapsedSections.delete(section);
+          btn.setAttribute("aria-expanded", collapsed ? "false" : "true");
+          const block = btn.closest("[data-section-block]");
+          const content = block && block.querySelector(".sec-content");
+          if (content) content.hidden = collapsed;
           return;
         }
         if (act === "expand-result") {

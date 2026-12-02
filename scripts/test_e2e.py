@@ -1184,7 +1184,7 @@ def main() -> int:
             page.locator("locus-root [data-role=version]").wait_for()
             check(
                 "panel_footer_version",
-                page.locator("locus-root [data-role=version]").inner_text().strip() == "版本 1.16.0",
+                page.locator("locus-root [data-role=version]").inner_text().strip() == "版本 1.17.0",
                 page.locator("locus-root [data-role=version]").inner_text(),
             )
             check(
@@ -2554,6 +2554,108 @@ def main() -> int:
                 and empty_expand.get("expandDisabled")
                 and empty_expand.get("tip") == "无响应结果",
                 json.dumps(empty_expand, ensure_ascii=False),
+            )
+            click_exact_url("/api/users?dept=lab&limit=3")
+
+            # Collapsible 请求头, 字段路径, 响应头, and 响应体 sections persist across request switches and keep expand button usable.
+            req_headers_toggle = page.locator("locus-root button[data-act=toggle-section][data-section=request-headers]")
+            field_toggle = page.locator("locus-root button[data-act=toggle-section][data-section=field-paths]")
+            headers_toggle = page.locator("locus-root button[data-act=toggle-section][data-section=response-headers]")
+            body_toggle = page.locator("locus-root button[data-act=toggle-section][data-section=response-body]")
+            check(
+                "detail_sections_expanded_by_default",
+                req_headers_toggle.get_attribute("aria-expanded") == "true"
+                and field_toggle.get_attribute("aria-expanded") == "true"
+                and headers_toggle.get_attribute("aria-expanded") == "true"
+                and body_toggle.get_attribute("aria-expanded") == "true"
+                and page.locator("locus-root #locus-sec-request-headers").is_visible()
+                and page.locator("locus-root #locus-sec-field-paths").is_visible()
+                and page.locator("locus-root #locus-sec-response-headers").is_visible()
+                and page.locator("locus-root #locus-sec-response-body").is_visible(),
+                "",
+            )
+            req_headers_toggle.click()
+            field_toggle.click()
+            headers_toggle.click()
+            body_toggle.click()
+            page.wait_for_timeout(180)
+            collapsed_now = page.evaluate(
+                """() => {
+                  const root = document.querySelector('locus-root')?.shadowRoot;
+                  return {
+                    reqHeadersExpanded: root?.querySelector('button[data-section=request-headers]')?.getAttribute('aria-expanded'),
+                    fieldExpanded: root?.querySelector('button[data-section=field-paths]')?.getAttribute('aria-expanded'),
+                    headersExpanded: root?.querySelector('button[data-section=response-headers]')?.getAttribute('aria-expanded'),
+                    bodyExpanded: root?.querySelector('button[data-section=response-body]')?.getAttribute('aria-expanded'),
+                    reqHeadersHidden: !!root?.querySelector('#locus-sec-request-headers')?.hidden,
+                    fieldHidden: !!root?.querySelector('#locus-sec-field-paths')?.hidden,
+                    headersHidden: !!root?.querySelector('#locus-sec-response-headers')?.hidden,
+                    bodyHidden: !!root?.querySelector('#locus-sec-response-body')?.hidden,
+                    expandVisible: !!root?.querySelector('button[data-act=expand-result]')?.offsetParent,
+                  };
+                }"""
+            )
+            check(
+                "detail_sections_collapse",
+                collapsed_now.get("reqHeadersExpanded") == "false"
+                and collapsed_now.get("fieldExpanded") == "false"
+                and collapsed_now.get("headersExpanded") == "false"
+                and collapsed_now.get("bodyExpanded") == "false"
+                and collapsed_now.get("reqHeadersHidden")
+                and collapsed_now.get("fieldHidden")
+                and collapsed_now.get("headersHidden")
+                and collapsed_now.get("bodyHidden")
+                and collapsed_now.get("expandVisible"),
+                json.dumps(collapsed_now, ensure_ascii=False),
+            )
+            page.screenshot(path=str(SHOT / "details-collapsed.png"), full_page=False)
+            print("wrote", SHOT / "details-collapsed.png")
+
+            # Expand modal still works while inline 响应体 is collapsed.
+            page.locator("locus-root button[data-act=expand-result]").click()
+            page.locator("locus-root .res-modal").wait_for(state="visible", timeout=3000)
+            page.keyboard.press("Escape")
+            page.wait_for_function(
+                "() => !!document.querySelector('locus-root')?.shadowRoot?.querySelector('.res-modal-backdrop')?.hidden",
+                timeout=3000,
+            )
+
+            # Collapsed state persists when switching to another request.
+            click_exact_url("/api/stats")
+            persisted = page.evaluate(
+                """() => {
+                  const root = document.querySelector('locus-root')?.shadowRoot;
+                  return {
+                    reqHeadersHidden: !!root?.querySelector('#locus-sec-request-headers')?.hidden,
+                    fieldHidden: !!root?.querySelector('#locus-sec-field-paths')?.hidden,
+                    headersHidden: !!root?.querySelector('#locus-sec-response-headers')?.hidden,
+                    bodyHidden: !!root?.querySelector('#locus-sec-response-body')?.hidden,
+                  };
+                }"""
+            )
+            check(
+                "detail_sections_collapse_persists",
+                persisted.get("reqHeadersHidden")
+                and persisted.get("fieldHidden")
+                and persisted.get("headersHidden")
+                and persisted.get("bodyHidden"),
+                json.dumps(persisted, ensure_ascii=False),
+            )
+            req_headers_toggle.click()
+            field_toggle.click()
+            headers_toggle.click()
+            body_toggle.click()
+            check(
+                "detail_sections_reexpand",
+                req_headers_toggle.get_attribute("aria-expanded") == "true"
+                and field_toggle.get_attribute("aria-expanded") == "true"
+                and headers_toggle.get_attribute("aria-expanded") == "true"
+                and body_toggle.get_attribute("aria-expanded") == "true"
+                and page.locator("locus-root #locus-sec-request-headers").is_visible()
+                and page.locator("locus-root #locus-sec-field-paths").is_visible()
+                and page.locator("locus-root #locus-sec-response-headers").is_visible()
+                and page.locator("locus-root #locus-sec-response-body").is_visible(),
+                "",
             )
             click_exact_url("/api/users?dept=lab&limit=3")
 
