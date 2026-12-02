@@ -30,11 +30,12 @@ Locus 使用 `x.y.z` 版本号。
 | --- | --- |
 | 本地演示 | `python3 test/server.py` |
 | URL 规则单测 | `node scripts/test_url_rules.js` |
-| Chrome 端到端测试 | `python3 scripts/test_e2e.py` |
-| 单独计算区域匹配的精确率和召回率 | `python3 scripts/eval_regions.py` |
+| 区域匹配精确率和召回率评测（ego-lite） | `python3 scripts/eval_regions.py` |
+| 全量隔离端到端回归测试（Chrome + Playwright） | `python3 scripts/test_e2e.py` |
 
-- 手动验证时，在 `chrome://extensions` 打开开发者模式，选择「加载已解压的扩展程序」并加载 `locus/`。修改后重新加载扩展并刷新测试页。演示页在 `http://127.0.0.1:8765/`，区域评测页在 `http://127.0.0.1:8765/eval.html`。
-- 两个 Python 浏览器脚本需要本机已安装 Google Chrome，并在所用 Python 环境中安装 `playwright`。端到端脚本还需要 Node.js。脚本会自行启动演示服务，共用默认端口 `8765` 和临时 Chrome 配置目录，应分别运行。
+- 浏览器测试、页面验证和区域评测统一通过 `ego-browser` skill 使用 `ego-lite`。先在 `ego-lite` 的 `chrome://extensions` 打开开发者模式，选择「加载已解压的扩展程序」并加载 `locus/`。修改代码后在扩展页重新加载扩展并刷新测试页。演示页在 `http://127.0.0.1:8765/`，区域评测页在 `http://127.0.0.1:8765/eval.html`。
+- `scripts/eval_regions.py` 会自行启动演示服务（默认端口 `8765`），并通过 `ego-browser nodejs` 在 `ego-lite` 中运行评测，要求 `ego-lite` 已加载并启用 `locus/`。
+- `scripts/test_e2e.py` 为独立的全量隔离回归脚本，需要本机已安装 Google Chrome、Python `playwright` 和 Node.js；脚本会自行启动演示服务（默认端口 `8765`）并使用临时 Chrome 配置目录，避免改动日常浏览器中的扩展配置，应与 `eval_regions.py` 分开运行。
 - 修改区域匹配时，检查演示页和评测页的精确率与召回率。两页的预期区域在 `window.__locusExpect` 中，由 `test/score.js` 评分。
 - 修改地址截断时，用 URL 规则单测覆盖规则行为，再验证设置页预览和实际复制结果。详情面板与右键菜单共用参数和响应格式化逻辑，修改时检查两个入口。cURL 使用完整 URL。
 - 端到端测试会访问 JSONPlaceholder，并把截图和 JSON 报告写到本地 `screenshots/`。这个目录只留在本机，不进入 git。不要 `git add`、提交或推送 `screenshots/` 里的任何文件。需要给人看的截图复制到 Cursor artifacts（`/opt/cursor/artifacts`），并在 PR 描述里用 artifact 链接，不要把截图文件放进仓库。
