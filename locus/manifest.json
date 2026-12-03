@@ -34,20 +34,45 @@
   },
   "content_scripts": [
     {
-      "matches": ["<all_urls>"],
-      "js": ["src/inject.js"],
+      "matches": [
+        "<all_urls>"
+      ],
+      "js": [
+        "src/inject.js"
+      ],
       "run_at": "document_start",
       "world": "MAIN",
       "all_frames": true
     },
     {
-      "matches": ["<all_urls>"],
-      "js": ["src/url-rules.js", "src/field-mode.js", "src/duration.js", "src/response-view.js", "src/content.js"],
+      "matches": [
+        "<all_urls>"
+      ],
+      "js": [
+        "src/debug-log.js",
+        "src/url-rules.js",
+        "src/field-mode.js",
+        "src/duration.js",
+        "src/response-view.js",
+        "src/content-styles.js",
+        "src/content-core.js",
+        "src/table-align.js",
+        "src/matcher.js",
+        "src/overlay.js",
+        "src/field-display.js",
+        "src/response-modal.js",
+        "src/panel.js",
+        "src/content.js"
+      ],
       "run_at": "document_start",
       "world": "ISOLATED",
       "all_frames": true
     }
   ],
-  "permissions": ["storage"],
-  "host_permissions": ["<all_urls>"]
+  "permissions": [
+    "storage"
+  ],
+  "host_permissions": [
+    "<all_urls>"
+  ]
 }

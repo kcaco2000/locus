@@ -9,7 +9,12 @@
   if (window.__LOCUS_HOOKED__) return;
   window.__LOCUS_HOOKED__ = true;
 
-  const CHANNEL = "__LOCUS_CAPTURE_V1__";
+  const HELLO = "__locus_hello__";
+  const MAX_PENDING = 50;
+  // Private event name handed over once by the content script. The page does not
+  // know it, so it can neither listen to captures nor forge them.
+  let channel = null;
+  const pending = [];
   const MAX_BODY = 200 * 1024;
   const origFetch = window.fetch;
   const xhrOpen = XMLHttpRequest.prototype.open;
@@ -22,6 +27,34 @@
       if (crypto && crypto.randomUUID) return crypto.randomUUID();
     } catch (_) {}
     return "locus-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 10);
+  }
+
+  function round1(n) {
+    return Math.round(n * 10) / 10;
+  }
+
+  function errMsg(err) {
+    try {
+      if (err && err.message) return String(err.message);
+      return String(err);
+    } catch (_) {
+      return "error";
+    }
+  }
+
+  const errorReports = Object.create(null);
+  const MAX_ERROR_REPORTS = 20;
+  function reportError(scope, err) {
+    try {
+      const key = String(scope || "inject");
+      errorReports[key] = (errorReports[key] || 0) + 1;
+      if (errorReports[key] > MAX_ERROR_REPORTS) return;
+      if (!channel) return;
+      const message = errMsg(err).slice(0, 200);
+      window.dispatchEvent(new CustomEvent(channel, {
+        detail: JSON.stringify({ __locusError: true, scope: key, message: message })
+      }));
+    } catch (_) {}
   }
 
   // Streams and binary payloads are never useful as text; skip them so the
@@ -191,15 +224,38 @@
         meta.requestHeaders = headersToObject(init.headers);
         if (init.body != null) queueBody(meta, init.body, headerFrom(meta.requestHeaders, "content-type"));
       }
-    } catch (_) {}
+    } catch (err) {
+      reportError("parseFetchArgs", err);
+    }
     return meta;
+  }
+
+  function send(json) {
+    try {
+      window.dispatchEvent(new CustomEvent(channel, { detail: json }));
+    } catch (_) {}
   }
 
   function publish(record) {
     try {
-      window.postMessage({ type: CHANNEL, payload: record }, "*");
+      const json = JSON.stringify(record);
+      if (channel) send(json);
+      else if (pending.length < MAX_PENDING) pending.push(json);
     } catch (_) {}
   }
+
+  function onHello(event) {
+    try {
+      const name = event && event.detail;
+      if (channel || typeof name !== "string" || !name) return;
+      channel = name;
+      window.removeEventListener(HELLO, onHello, true);
+      while (pending.length) send(pending.shift());
+    } catch (err) {
+      reportError("onHello", err);
+    }
+  }
+  window.addEventListener(HELLO, onHello, true);
 
   function finishRecord(base, extra) {
     try {
@@ -218,10 +274,12 @@
       if (!isFinite(duration)) {
         duration = rec.startedAt ? Math.max(0, Date.now() - rec.startedAt) : 0;
       }
-      rec.duration = Math.round(Math.max(0, duration) * 10) / 10;
+      rec.duration = round1(Math.max(0, duration));
       rec.pending = false;
       publish(rec);
-    } catch (_) {}
+    } catch (err) {
+      reportError("finishRecord", err);
+    }
   }
 
   if (typeof origFetch === "function") {
@@ -244,9 +302,9 @@
           statusText: "",
           responseHeaders: {},
           responseBody: null,
-          duration: Math.round((performance.now() - t0) * 10) / 10,
+          duration: round1(performance.now() - t0),
           completedAt: Date.now(),
-          error: String(err && err.message ? err.message : err)
+          error: errMsg(err)
         });
         throw err;
       }
@@ -259,7 +317,7 @@
             skipRead = skipBodyRead(response.headers && response.headers.get("content-type"));
             if (!skipRead) clone = response.clone();
           } catch (_) {}
-          const duration = Math.round((performance.now() - t0) * 10) / 10;
+          const duration = round1(performance.now() - t0);
           const completedAt = Date.now();
           const status = response.status;
           const statusText = response.statusText || "";
@@ -308,7 +366,7 @@
           return response;
         },
         function (err) {
-          const duration = Math.round((performance.now() - t0) * 10) / 10;
+          const duration = round1(performance.now() - t0);
           const attachBody = meta._bodyPromise
             ? meta._bodyPromise.catch(function () { return null; })
             : Promise.resolve(null);
@@ -322,7 +380,7 @@
               responseBody: null,
               duration: duration,
               completedAt: Date.now(),
-              error: String(err && err.message ? err.message : err)
+              error: errMsg(err)
             });
           });
           throw err;
@@ -347,7 +405,9 @@
         requestBody: null,
         initiator: "xhr"
       });
-    } catch (_) {}
+    } catch (err) {
+      reportError("xhr.open", err);
+    }
     return xhrOpen.apply(this, arguments);
   };
 
@@ -355,7 +415,9 @@
     try {
       const meta = xhrMeta.get(this);
       if (meta) meta.requestHeaders[String(name)] = String(value);
-    } catch (_) {}
+    } catch (err) {
+      reportError("xhr.setRequestHeader", err);
+    }
     return xhrSetHeader.apply(this, arguments);
   };
 
@@ -375,7 +437,7 @@
               meta.requestBody = captured.text;
               meta.requestBodyKind = captured.kind || "";
             }
-            const duration = Math.round((performance.now() - meta.t0) * 10) / 10;
+            const duration = round1(performance.now() - meta.t0);
             let responseBody = null;
             let error = null;
             try {
@@ -383,8 +445,6 @@
               if (!rt || rt === "" || rt === "text" || rt === "json" || rt === "document") {
                 if (rt === "json" && xhr.response != null && typeof xhr.response !== "string") {
                   try { responseBody = JSON.stringify(xhr.response); } catch (_) { responseBody = xhr.responseText || null; }
-                } else if (rt === "document") {
-                  responseBody = xhr.responseText || null;
                 } else {
                   responseBody = xhr.responseText || null;
                 }
@@ -417,12 +477,16 @@
               completedAt: Date.now(),
               error: error
             });
-          } catch (_) {}
+          } catch (err) {
+            reportError("xhr.done", err);
+          }
           }, function () {});
         };
         xhr.addEventListener("loadend", onDone);
       }
-    } catch (_) {}
+    } catch (err) {
+      reportError("xhr.send", err);
+    }
     return xhrSend.apply(this, arguments);
   };
 })();
