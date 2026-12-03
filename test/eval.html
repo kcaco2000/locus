@@ -22,6 +22,8 @@
     .nav a { margin-right:10px; }
     .muted { color:var(--muted); font-size:12px; }
     #eval-banner { background:#efe4cc; }
+    .is-hidden { display: none; }
+    .is-collapsed .vis-body { display: none; }
   </style>
 </head>
 <body>
@@ -64,6 +66,16 @@
       <h2>延迟块</h2>
       <div id="eval-late-body"><p class="muted">稍后出现…</p></div>
     </section>
+    <div class="grid">
+      <section id="eval-vis-show" class="is-hidden">
+        <h2>类切换显示</h2>
+        <div id="eval-vis-show-body"><p class="muted">初始隐藏…</p></div>
+      </section>
+      <section id="eval-vis-hide">
+        <h2>类切换隐藏</h2>
+        <div id="eval-vis-hide-body" class="vis-body"><p class="muted">加载中…</p></div>
+      </section>
+    </div>
     <aside id="decoy-nav" class="nav">
       <h2>导航（干扰）</h2>
       <a href="#js">JavaScript</a>
@@ -108,7 +120,8 @@
       { path: "/api/eval/repo", selector: "#eval-repo" },
       { path: "/api/eval/profile", selector: "#eval-profile" },
       { path: "/api/eval/banner", selector: "#eval-banner" },
-      { path: "/api/eval/late", selector: "#eval-late" }
+      { path: "/api/eval/late", selector: "#eval-late" },
+      { path: "/api/eval/visibility-show", selector: "#eval-vis-show" }
     ];
 
     const usersP = load("/api/eval/users").then(function (data) {
@@ -195,7 +208,33 @@
       });
     });
 
-    Promise.all([usersP, ordersP, metricsP, repoP, profileP, bannerP, lateP])
+    const visShowP = load("/api/eval/visibility-show").then(function (payload) {
+      const root = document.getElementById("eval-vis-show-body");
+      root.innerHTML = "";
+      root.appendChild(node("div", { text: payload.label }));
+      root.appendChild(node("code", { text: payload.token }));
+      return new Promise(function (resolve) {
+        setTimeout(function () {
+          document.getElementById("eval-vis-show").classList.remove("is-hidden");
+          resolve(payload);
+        }, 650);
+      });
+    });
+
+    const visHideP = load("/api/eval/visibility-hide").then(function (payload) {
+      const root = document.getElementById("eval-vis-hide-body");
+      root.innerHTML = "";
+      root.appendChild(node("div", { text: payload.label }));
+      root.appendChild(node("code", { text: payload.token }));
+      return new Promise(function (resolve) {
+        setTimeout(function () {
+          document.getElementById("eval-vis-hide").classList.add("is-collapsed");
+          resolve(payload);
+        }, 650);
+      });
+    });
+
+    Promise.all([usersP, ordersP, metricsP, repoP, profileP, bannerP, lateP, visShowP, visHideP])
       .then(function () { window.__evalLoaded = true; })
       .catch(function (err) { window.__evalError = String(err); console.error(err); });
   </script>

@@ -65,8 +65,28 @@ const task = await taskSpace("locus eval regions");
 try {{
   const page = task.page("p1");
 
+  // Reload the unpacked Locus extension so evaluation always runs against the latest code.
+  await page.goto("chrome://extensions/", {{ waitUntil: "domcontentloaded", timeout: 15000 }});
+  await sleep(500);
+  const reloaded = await page.evaluate(() => {{
+    const mgr = document.querySelector("extensions-manager");
+    const list = mgr?.shadowRoot?.querySelector("extensions-item-list");
+    const items = list?.shadowRoot?.querySelectorAll("extensions-item") || [];
+    for (const item of items) {{
+      const name = item.shadowRoot?.querySelector("#name")?.textContent?.trim() || "";
+      if (name === "Locus") {{
+        const btn = item.shadowRoot?.querySelector("#dev-reload-button");
+        if (btn) btn.click();
+        return {{ found: true, clicked: !!btn }};
+      }}
+    }}
+    return {{ found: false, clicked: false }};
+  }});
+  if (reloaded.clicked) await sleep(800);
+
   async function scorePage(url, readyKey, settleMs) {{
-    await page.goto(url, {{ waitUntil: "domcontentloaded", timeout: 20000 }});
+    const sep = url.includes("?") ? "&" : "?";
+    await page.goto(url + sep + "_=" + Date.now(), {{ waitUntil: "domcontentloaded", timeout: 20000 }});
     await page.waitForFunction((key) => window[key] === true, readyKey, {{ timeout: 20000 }});
     await sleep(settleMs);
     try {{

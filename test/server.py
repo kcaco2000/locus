@@ -85,6 +85,8 @@ EVAL_REPO = {
 EVAL_PROFILE = {"region": "华东节点-上海", "owner": "探针实验室"}
 EVAL_BANNER = {"headline": "华东节点-上海", "note": "公告条"}
 EVAL_LATE = {"token": "late-render-token-66219", "label": "延迟渲染块"}
+EVAL_VIS_SHOW = {"token": "class-reveal-token-74108", "label": "类切换显示块"}
+EVAL_VIS_HIDE = {"token": "class-hide-token-95216", "label": "类切换隐藏块"}
 
 # Children's health list. Page 1 includes 大帅哥; the search response keeps him
 # and replaces the rest, which is how a stale request can stick to one row.
@@ -124,11 +126,34 @@ for _rec in CHILD_SEARCH:
 
 USER_INFO = {"nickname": "管理员", "city": "杭州市", "loginDate": "2022-04-14", "orgName": "杭州市妇幼保健院"}
 CHILD_STATS = {"firstScreen": 3, "reScreen": 1, "archived": 10}
+REGION_PROBE_HTML = """<!doctype html><html><head><meta charset="utf-8"><style>
+body { margin:40px; min-height:800px; }
+section { width:400px; min-height:80px; padding:16px; border:1px solid; }
+.is-hidden { display:none; }
+.is-collapsed .body { display:none; }
+.is-invisible { visibility:hidden; }
+.is-zero { opacity:0; }
+.pulse-a { color:#222; }
+.pulse-b { color:#555; }
+</style></head><body><section id="target">等待加载</section>
+<script src="/score.js"></script></body></html>"""
 
 
 class Handler(SimpleHTTPRequestHandler):
     def __init__(self, *args, **kwargs):
+        self._has_cache_control = False
         super().__init__(*args, directory=str(ROOT), **kwargs)
+
+    def send_header(self, keyword, value):
+        if keyword.lower() == "cache-control":
+            self._has_cache_control = True
+        super().send_header(keyword, value)
+
+    def end_headers(self):
+        if not self._has_cache_control:
+            super().send_header("Cache-Control", "no-store")
+        self._has_cache_control = False
+        super().end_headers()
 
     def _json(self, payload, status=200, delay=0.12):
         if delay:
@@ -186,6 +211,10 @@ class Handler(SimpleHTTPRequestHandler):
             return self._json(EVAL_BANNER, delay=0.05)
         if path == "/api/eval/late":
             return self._json(EVAL_LATE, delay=0.05)
+        if path == "/api/eval/visibility-show":
+            return self._json(EVAL_VIS_SHOW, delay=0.05)
+        if path == "/api/eval/visibility-hide":
+            return self._json(EVAL_VIS_HIDE, delay=0.05)
         if path == "/api/children/page":
             return self._json({"code": 0, "data": {"records": CHILD_PAGE, "total": 46, "current": 1, "size": 10}}, delay=0.08)
         if path == "/api/children/search":
@@ -198,6 +227,15 @@ class Handler(SimpleHTTPRequestHandler):
             return self._json({"code": 0, "data": CHILD_STATS}, delay=0.05)
         if path == "/api/children/detail":
             return self._json({"code": 0, "data": CHILD_PAGE[8]}, delay=0.05)
+        if path == "/region-probe.html":
+            body = REGION_PROBE_HTML.encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(body)
+            return
         if path in ("/", "/index.html"):
             self.path = "/index.html"
         return super().do_GET()
@@ -206,6 +244,16 @@ class Handler(SimpleHTTPRequestHandler):
         path = self.path.split("?", 1)[0]
         length = int(self.headers.get("Content-Length") or 0)
         raw = self.rfile.read(length) if length else b""
+        if path.startswith("/api/region-"):
+            body = raw or b"{}"
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Access-Control-Allow-Origin", "*")
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(body)
+            return
         if path == "/api/users":
             return self._json({"users": USERS}, delay=0.15)
         if path == "/api/echo":

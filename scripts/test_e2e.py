@@ -56,6 +56,7 @@ def launch_context(p):
     if USER_DATA.exists():
         shutil.rmtree(USER_DATA, ignore_errors=True)
     USER_DATA.mkdir(parents=True, exist_ok=True)
+    headed = os.environ.get("RA_HEADED", "").lower() in ("1", "true", "yes")
     args = [
         "--no-sandbox",
         "--disable-gpu",
@@ -63,6 +64,8 @@ def launch_context(p):
         "--enable-unsafe-extension-debugging",
         "--lang=zh-CN",
     ]
+    if not headed:
+        args.append("--headless=new")
     context = p.chromium.launch_persistent_context(
         str(USER_DATA),
         channel="chrome",
@@ -124,6 +127,19 @@ def extension_worker(context):
     raise RuntimeError("extension service worker is not running")
 
 
+def send_cmd(page, cmd, payload=None):
+    """Drive the content script through the extension, like the toolbar does."""
+    return extension_worker(page.context).evaluate(
+        """async ({ url, cmd, payload }) => {
+          const tabs = await chrome.tabs.query({});
+          const tab = tabs.find((item) => item.url === url) || tabs.find((item) => item.url && url.indexOf(item.url) === 0);
+          if (!tab) return { ok: false, reason: 'no-tab' };
+          return chrome.tabs.sendMessage(tab.id, { type: 'command', cmd, payload }, { frameId: 0 });
+        }""",
+        {"url": page.url, "cmd": cmd, "payload": payload},
+    )
+
+
 def action_click(context, url=None):
     return extension_worker(context).evaluate(
         """async (overrideUrl) => {
@@ -142,14 +158,14 @@ def read_field_control(page):
     panel = page.locator("locus-root .panel")
     opened = False
     if not panel.is_visible():
-        page.evaluate("() => window.postMessage({type:'__LOCUS_CMD_V1__', cmd:'set-panel', payload:true}, '*')")
+        send_cmd(page, "set-panel", True)
         opened = True
     root = page.locator("locus-root [data-role=field-mode]")
     root.wait_for()
     value = root.get_attribute("data-value")
     label = root.locator(".field-mode-value").inner_text().strip()
     if opened:
-        page.evaluate("() => window.postMessage({type:'__LOCUS_CMD_V1__', cmd:'set-panel', payload:false}, '*')")
+        send_cmd(page, "set-panel", False)
         panel.wait_for(state="hidden")
     return value, label
 
@@ -166,7 +182,7 @@ def set_field_mode(page, mode):
     panel = page.locator("locus-root .panel")
     already_open = panel.is_visible()
     if not already_open:
-        page.evaluate("() => window.postMessage({type:'__LOCUS_CMD_V1__', cmd:'set-panel', payload:true}, '*')")
+        send_cmd(page, "set-panel", True)
     root = panel.locator("[data-role=field-mode]")
     root.wait_for()
     if root.get_attribute("data-value") != mode:
@@ -293,7 +309,7 @@ def exercise_field_display(context, page, check):
         set_saved_field_mode(context, page, "off")
         wait_field_mode(page, "off")
         page.bring_to_front()
-        page.evaluate("() => window.postMessage({type:'__LOCUS_CMD_V1__', cmd:'set-annotate', payload:true}, '*')")
+        send_cmd(page, "set-annotate", True)
         page.locator("locus-root .overlays .box").first.wait_for()
         move_to_center(page, cell)
         check("field_mode_off_keeps_regions", card.count() == 0 and chips.count() == 0 and status.count() == 0
@@ -695,7 +711,7 @@ def exercise_panel_resize(context, check) -> None:
 
     def open_panel():
         wait_host(page)
-        page.evaluate("() => window.postMessage({type:'__LOCUS_CMD_V1__', cmd:'set-panel', payload:true}, '*')")
+        send_cmd(page, "set-panel", True)
         panel.wait_for(state="visible")
 
     def edge(name):
@@ -860,6 +876,201 @@ def exercise_panel_resize(context, check) -> None:
         page.close(run_before_unload=True)
 
 
+def wait_sw(context, page):
+    deadline = time.time() + 8
+    while time.time() < deadline:
+        if context.service_workers:
+            return
+        page.wait_for_timeout(100)
+    raise RuntimeError("extension service worker is not running")
+
+
+def tab_id_for(context, url):
+    return extension_worker(context).evaluate(
+        """async (url) => {
+          const tabs = await chrome.tabs.query({});
+          const tab = tabs.find((item) => item.url === url) || tabs.find((item) => item.url && item.url.indexOf(url) === 0);
+          return tab ? tab.id : 0;
+        }""",
+        url,
+    )
+
+
+def badge_text(context, tab_id):
+    return extension_worker(context).evaluate(
+        "(tabId) => chrome.action.getBadgeText({ tabId })",
+        tab_id,
+    )
+
+
+def badge_matches(text, count):
+    if count <= 0:
+        return text == ""
+    if count > 99:
+        return text == "99+"
+    return text == str(count)
+
+
+def exercise_background_state(context, check):
+    page = context.new_page()
+    try:
+        page.goto(BASE + "/", wait_until="domcontentloaded")
+        page.wait_for_function("() => window.__demoLoaded === true", timeout=15000)
+        wait_host(page)
+        page.wait_for_function(
+            "() => Number(document.querySelector('locus-root')?.dataset.locusCount || 0) > 0",
+            timeout=8000,
+        )
+        wait_sw(context, page)
+        extension_worker(context).evaluate("() => self.__locusTest.flush()")
+        session_text = extension_worker(context).evaluate("() => self.__locusTest.sessionText()")
+        check(
+            "background_session_omits_bodies",
+            "requestBody" not in session_text and "responseBody" not in session_text,
+            session_text[:240],
+        )
+        send_cmd(page, "set-panel", True)
+        page.locator("locus-root .row").first.click()
+        body = page.locator("locus-root #locus-sec-response-body").inner_text()
+        check("panel_still_shows_response_body", len(body.strip()) > 2, body[:80])
+        count = int(page.locator("locus-root").get_attribute("data-locus-count") or "0")
+        tab_id = tab_id_for(context, page.url)
+        text = badge_text(context, tab_id)
+        check("badge_matches_page_count", badge_matches(text, count), f"badge={text!r} count={count}")
+        extension_worker(context).evaluate("() => self.__locusTest.simulateRestart()")
+        restarted = badge_text(context, tab_id)
+        snap = extension_worker(context).evaluate("() => self.__locusTest.snapshot()")
+        ui = ((snap or {}).get("tabs") or {}).get(str(tab_id), {}).get("ui") or {}
+        check("badge_restored_after_memory_reset", badge_matches(restarted, count), f"badge={restarted!r} count={count}")
+        check("ui_restored_after_memory_reset", ui.get("panelOpen") is True, str(ui))
+        extension_worker(context).evaluate("(tabId) => self.__locusTest.forget(tabId)", tab_id)
+        extension_worker(context).evaluate("(tabId) => self.__locusTest.activate(tabId)", tab_id)
+        refilled = badge_text(context, tab_id)
+        check("badge_backfilled_from_page", badge_matches(refilled, count), f"badge={refilled!r} count={count}")
+        page.reload(wait_until="domcontentloaded")
+        page.wait_for_function("() => window.__demoLoaded === true", timeout=15000)
+        page.wait_for_function(
+            "() => Number(document.querySelector('locus-root')?.dataset.locusCount || 0) > 0",
+            timeout=8000,
+        )
+        page.wait_for_timeout(300)
+        after = int(page.locator("locus-root").get_attribute("data-locus-count") or "0")
+        extension_worker(context).evaluate("() => self.__locusTest.flush()")
+        reloaded_badge = badge_text(context, tab_id)
+        check("reload_resets_badge", badge_matches(reloaded_badge, after), f"before={count} after={after} badge={reloaded_badge!r}")
+        send_cmd(page, "set-panel", True)
+        page.locator("locus-root [data-act=clear]").click()
+        page.wait_for_function(
+            "() => document.querySelector('locus-root')?.dataset.locusCount === '0'",
+            timeout=4000,
+        )
+        page.wait_for_timeout(250)
+        cleared = badge_text(context, tab_id)
+        check("clear_resets_badge", cleared == "", repr(cleared))
+        page.reload(wait_until="domcontentloaded")
+        page.wait_for_function("() => window.__demoLoaded === true", timeout=15000)
+        page.wait_for_function(
+            "() => Number(document.querySelector('locus-root')?.dataset.locusCount || 0) > 0",
+            timeout=8000,
+        )
+        send_cmd(page, "set-panel", True)
+        before_hide = int(page.locator("locus-root").get_attribute("data-locus-count") or "0")
+        row = page.locator("locus-root .row").first
+        row.hover()
+        row.locator("[data-act=hide-endpoint]").click()
+        page.wait_for_function(
+            "(before) => Number(document.querySelector('locus-root')?.dataset.locusCount || 0) < before",
+            arg=before_hide,
+            timeout=4000,
+        )
+        page.wait_for_timeout(250)
+        hidden_count = int(page.locator("locus-root").get_attribute("data-locus-count") or "0")
+        hidden_badge = badge_text(context, tab_id)
+        check(
+            "hide_endpoint_reduces_badge",
+            hidden_count < before_hide and badge_matches(hidden_badge, hidden_count),
+            f"before={before_hide} after={hidden_count} badge={hidden_badge!r}",
+        )
+    finally:
+        try:
+            extension_worker(context).evaluate(
+                "() => new Promise((resolve) => chrome.storage.local.set({ hiddenEndpoints: [] }, () => resolve(true)))"
+            )
+        except Exception as exc:
+            print("reset hidden endpoints", exc)
+        page.close()
+
+
+def exercise_debug_logging(context, check):
+    page = context.new_page()
+    logs = []
+    errors = []
+    page.on("console", lambda msg: logs.append(msg.text) if "[Locus" in (msg.text or "") else None)
+    page.on("pageerror", lambda exc: errors.append(str(exc)))
+    try:
+        page.goto(BASE + "/", wait_until="domcontentloaded")
+        page.wait_for_function("() => window.__demoLoaded === true", timeout=15000)
+        wait_host(page)
+        wait_sw(context, page)
+        page.wait_for_timeout(400)
+        check("debug_default_silent", not logs and not errors, str(logs + errors))
+        check(
+            "debug_error_count_hidden",
+            not page.locator("locus-root").get_attribute("data-locus-error-count"),
+            page.locator("locus-root").get_attribute("data-locus-error-count") or "",
+        )
+        extension_worker(context).evaluate(
+            "() => new Promise((resolve) => chrome.storage.local.set({ debugLog: true }, () => resolve(true)))"
+        )
+        probe = None
+        for _ in range(20):
+            probe = send_cmd(page, "debug-probe")
+            if probe and probe.get("enabled"):
+                break
+            page.wait_for_timeout(100)
+        recent = (probe or {}).get("recent") or []
+        check("debug_probe_enabled", bool(probe and probe.get("enabled")), str(probe))
+        check(
+            "debug_probe_records_error",
+            any(item.get("scope") == "probe" and "locus-debug-probe" in (item.get("message") or "") for item in recent),
+            str(recent),
+        )
+        page.wait_for_timeout(200)
+        check("debug_console_prefix", any("[Locus" in item for item in logs), str(logs))
+        before = int(page.locator("locus-root").get_attribute("data-locus-count") or "0")
+        injected = send_cmd(page, "debug-inject-error", {
+            "__locusError": True,
+            "scope": "finishRecord",
+            "message": "hook failed",
+            "requestBody": "SECRET-BODY",
+            "responseBody": "SECRET-RESPONSE",
+        })
+        after = int(page.locator("locus-root").get_attribute("data-locus-count") or "0")
+        dumped = json.dumps((injected or {}).get("recent") or [], ensure_ascii=False)
+        check(
+            "debug_inject_error_skips_list",
+            after == before and (injected or {}).get("count") == before,
+            str(injected),
+        )
+        check(
+            "debug_inject_error_omits_bodies",
+            "SECRET-BODY" not in dumped and "SECRET-RESPONSE" not in dumped and "hook failed" in dumped,
+            dumped,
+        )
+        send_cmd(page, "set-annotate", False)
+        page.wait_for_timeout(200)
+        count_attr = page.locator("locus-root").get_attribute("data-locus-error-count") or ""
+        check("debug_error_count_visible_when_enabled", count_attr.isdigit() and int(count_attr) > 0, count_attr)
+    finally:
+        try:
+            extension_worker(context).evaluate(
+                "() => new Promise((resolve) => chrome.storage.local.set({ debugLog: false }, () => resolve(true)))"
+            )
+        except Exception as exc:
+            print("disable debug", exc)
+        page.close()
+
+
 def exercise_shortcut_settings(context, check) -> None:
     ext = context._ra_extension_id
     opt = context.new_page()
@@ -938,7 +1149,7 @@ def exercise_url_rules(context, check) -> None:
     demo.goto(BASE + "/", wait_until="domcontentloaded")
     demo.wait_for_function("() => window.__demoLoaded === true", timeout=15000)
     time.sleep(1.2)
-    demo.evaluate("() => window.postMessage({type:'__LOCUS_CMD_V1__', cmd:'set-annotate', payload:true}, '*')")
+    send_cmd(demo, "set-annotate", True)
     demo.wait_for_function(
         "() => document.querySelector('locus-root')?.getAttribute('data-locus-annotate') === '1'",
         timeout=5000,
@@ -958,7 +1169,7 @@ def exercise_url_rules(context, check) -> None:
         full.startswith("http://127.0.0.1:") and "/api/users?" in full and "dept=lab" in full and "limit=3" in full,
         full,
     )
-    demo.evaluate("() => window.postMessage({type:'__LOCUS_CMD_V1__', cmd:'set-panel', payload:true}, '*')")
+    send_cmd(demo, "set-panel", True)
     demo.wait_for_function(
         "() => document.querySelector('locus-root')?.getAttribute('data-locus-panel') === '1'",
         timeout=5000,
@@ -1140,6 +1351,8 @@ def main() -> int:
         with sync_playwright() as p:
             context = launch_context(p)
             check("extension_id", bool(getattr(context, "_ra_extension_id", None)), str(getattr(context, "_ra_extension_id", None)))
+            exercise_debug_logging(context, check)
+            exercise_background_state(context, check)
 
             page = context.new_page()
             errors = []
@@ -1151,6 +1364,8 @@ def main() -> int:
             time.sleep(1.2)
             sws = list(context.service_workers)
             check("service_worker_present", any("background.js" in (sw.url or "") for sw in sws) or len(sws) > 0, f"workers={[sw.url for sw in sws]}")
+            manifest_permissions = extension_worker(context).evaluate("() => chrome.runtime.getManifest().permissions")
+            check("manifest_omits_tabs_permission", "tabs" not in manifest_permissions, str(manifest_permissions))
 
             host = wait_host(page)
             check("field_mode_default_off", host.get_attribute("data-locus-field-mode") == "off", host.get_attribute("data-locus-field-mode") or "")
@@ -1179,6 +1394,26 @@ def main() -> int:
                 page.locator("locus-root").get_attribute("data-locus-panel") == "0",
                 page.locator("locus-root").get_attribute("data-locus-panel") or "",
             )
+            page.bring_to_front()
+            extension_worker(context).evaluate(
+                """async () => {
+                  const tabs = await chrome.tabs.query({});
+                  const tab = tabs.find((item) => item.url && item.url.indexOf('127.0.0.1:8765') !== -1);
+                  handleActionClick({ id: tab.id });
+                }"""
+            )
+            page.wait_for_function(
+                "() => document.querySelector('locus-root')?.getAttribute('data-locus-panel') === '1'",
+                timeout=4000,
+            )
+            check("icon_click_without_url_opens_panel", page.locator("locus-root .panel").is_visible(), "")
+            page.bring_to_front()
+            extension_worker(context).evaluate("() => handleActionClick()")
+            page.wait_for_function(
+                "() => document.querySelector('locus-root')?.getAttribute('data-locus-panel') === '0'",
+                timeout=4000,
+            )
+            check("icon_click_without_tab_closes_panel", not page.locator("locus-root .panel").is_visible(), "")
             action_click(context)
             page.locator("locus-root .toolrow").wait_for()
             page.locator("locus-root [data-role=version]").wait_for()
@@ -1346,7 +1581,7 @@ def main() -> int:
                     time.sleep(0.05)
                 check("panel_reload_calls_runtime", reload_calls == 1, str(reload_calls))
 
-            page.evaluate("() => window.postMessage({type:'__LOCUS_CMD_V1__', cmd:'set-panel', payload:true}, '*')")
+            send_cmd(page, "set-panel", True)
             page.locator("locus-root .toolrow").wait_for()
             toolbar_metrics = page.evaluate(
                 """() => {
@@ -1430,12 +1665,34 @@ def main() -> int:
             page.locator("locus-root [data-role=field-mode] .field-mode-trigger").click()
             page.locator("locus-root [data-role=field-option][data-value=off]").click()
             wait_field_mode(page, "off")
-            page.evaluate("() => window.postMessage({type:'__LOCUS_CMD_V1__', cmd:'set-panel', payload:false}, '*')")
+            send_cmd(page, "set-panel", False)
             page.locator("locus-root .panel").wait_for(state="hidden")
 
             info = host_debug(page)
             print("initial debug:", json.dumps(info, ensure_ascii=False)[:2000])
             check("captured_at_least_3", info["count"] >= 3, f"count={info['count']} debug={info['debug']}")
+
+            # The page must neither forge records or commands nor eavesdrop on captures.
+            page.evaluate(
+                """() => {
+                  window.__spy = [];
+                  window.addEventListener('message', (e) => window.__spy.push(e.data));
+                  const forged = { id: 'forged-1', method: 'GET', url: location.origin + '/api/forged', status: 200, responseBody: '{}' };
+                  window.postMessage({ type: '__LOCUS_CAPTURE_V1__', payload: forged }, '*');
+                  window.dispatchEvent(new CustomEvent('__locus_hello__', { detail: 'forged-channel' }));
+                  window.dispatchEvent(new CustomEvent('forged-channel', { detail: JSON.stringify(forged) }));
+                  window.postMessage({ type: '__LOCUS_CMD_V1__', cmd: 'set-panel', payload: true }, '*');
+                }"""
+            )
+            time.sleep(0.6)
+            after = host_debug(page)
+            check("forged_capture_rejected", after["count"] == info["count"] and not any(r["id"] == "forged-1" for r in after["debug"]), f"before={info['count']} after={after['count']}")
+            check("forged_command_rejected", not page.locator("locus-root .panel").is_visible(), "")
+            page.evaluate("() => fetch('/api/__probe').then((r) => r.text())")
+            page.wait_for_function("() => document.querySelector('locus-root') !== null", timeout=3000)
+            time.sleep(0.6)
+            check("capture_not_visible_to_page", page.evaluate("() => window.__spy.filter((m) => m && m.payload && typeof m.payload === 'object' && m.payload.url && m.payload.id !== 'forged-1').length") == 0, "")
+            check("capture_still_works", host_debug(page)["count"] > info["count"], "")
 
             paths = {d.get("path") for d in info["debug"]}
             check("captured_users", any(p.endswith("/api/users") for p in paths), str(paths))
@@ -1470,10 +1727,7 @@ def main() -> int:
             check("demo_recall", demo_score.get("recall", 0) >= 0.9, json.dumps(demo_score, ensure_ascii=False))
 
             def enable_ui(cmd, attr, value="1"):
-                page.evaluate(
-                    "({cmd, payload}) => window.postMessage({type:'__LOCUS_CMD_V1__', cmd, payload}, '*')",
-                    {"cmd": cmd, "payload": True},
-                )
+                send_cmd(page, cmd, True)
                 page.wait_for_function(
                     "([attr, value]) => document.querySelector('locus-root')?.getAttribute(attr) === value",
                     arg=[attr, value],
@@ -1585,7 +1839,7 @@ def main() -> int:
                 }"""
             )
             page.screenshot(path=str(SHOT / "region-dblclick.png"), full_page=False)
-            page.evaluate("() => window.postMessage({type:'__LOCUS_CMD_V1__', cmd:'set-panel', payload:false}, '*')")
+            send_cmd(page, "set-panel", False)
             page.locator("locus-root .panel").wait_for(state="hidden")
 
             set_field_mode(page, "column")
@@ -2016,7 +2270,7 @@ def main() -> int:
                 """() => document.querySelector('locus-root')?.getAttribute('data-locus-min-ms') === '500'""",
                 timeout=5000,
             )
-            page.evaluate("() => window.postMessage({type:'__LOCUS_CMD_V1__', cmd:'set-panel', payload:true}, '*')")
+            send_cmd(page, "set-panel", True)
             page.wait_for_function(
                 """() => document.querySelector('locus-root')?.shadowRoot?.querySelector('[data-role=duration]')?.value === '500'""",
                 timeout=5000,
@@ -2678,7 +2932,7 @@ def main() -> int:
             check("context_menu_outside_not_prevented", prevented is False, f"defaultPrevented={prevented}")
             page.keyboard.press("Escape")
 
-            page.evaluate("() => window.postMessage({type:'__LOCUS_CMD_V1__', cmd:'set-annotate', payload:false}, '*')")
+            send_cmd(page, "set-annotate", False)
             page.wait_for_function(
                 "() => document.querySelector('locus-root')?.getAttribute('data-locus-annotate') === '0'",
                 timeout=4000,
@@ -2753,7 +3007,7 @@ def main() -> int:
             )
             pub.wait_for_function("() => window.__raLive > 0", timeout=15000)
             time.sleep(1.5)
-            pub.evaluate("() => window.postMessage({type:'__LOCUS_CMD_V1__', cmd:'set-annotate', payload:true}, '*')")
+            send_cmd(pub, "set-annotate", True)
             time.sleep(0.8)
             pub_info = None
             try:
