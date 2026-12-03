@@ -48,6 +48,6 @@
       "all_frames": true
     }
   ],
-  "permissions": ["storage", "tabs"],
+  "permissions": ["storage"],
   "host_permissions": ["<all_urls>"]
 }
