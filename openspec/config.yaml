@@ -1,0 +1,34 @@
+schema: spec-driven
+
+context: |
+  所有 OpenSpec 产物（proposal、specs、design、tasks）使用中文撰写。
+  扩展只使用原生 JavaScript、HTML 和 CSS，不引入构建步骤、打包器或第三方运行时依赖，源码必须能直接作为已解压扩展加载。
+  inject.js 运行在 MAIN world，修改时必须保留页面原有的响应、响应流和异常行为，所有路径都要有 try/catch 保护。
+  content.js 扫描页面时必须跳过扩展自身节点，并保留扫描上限。
+  修改消息格式时，同步检查 background.js、content.js 和弹窗的发送端与接收端。
+  版本号为 x.y.z：新增或扩展功能时 y 加 1 且 z 归零；修复 bug 或其他非功能更新时 z 加 1。
+  升版需同步 locus/manifest.json、README.md 当前版本、scripts/test_e2e.py 面板版本断言，并在更新记录.md 表头下方添加一行用户可见的变更。
+  screenshots/ 只留在本机，不得 git add、提交或推送其中任何文件。
+
+rules:
+  proposal:
+    - 说明对页面行为、性能或权限的影响，并写明不在范围内的内容
+    - 涉及版本升级时写明升级类型（y 或 z）
+  specs:
+    - 需求用可通过演示页、评测页或端到端测试验证的场景描述
+  design:
+    - 涉及 inject.js 的改动要说明如何保持页面原有语义
+    - 涉及区域匹配的改动要说明对精确率和召回率的预期影响
+  tasks:
+    - 任务按验证方式分组，最后一组包含升版和更新记录
+    - 每项任务应足够小，可以单独验证
+
+operations:
+  apply:
+    guidance:
+      - 修改后运行 node scripts/test_url_rules.js
+      - 完成前运行 python3 scripts/test_e2e.py（需要本地端口，沙箱内会失败）
+      - 修改区域匹配时还需运行 python3 scripts/eval_regions.py，检查精确率和召回率
+  archive:
+    guidance:
+      - 归档前确认版本号、README 和更新记录已同步

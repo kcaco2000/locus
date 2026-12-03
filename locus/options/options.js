@@ -1,6 +1,8 @@
 (function () {
   "use strict";
 
+  try { if (globalThis.LocusDebug) LocusDebug.observeStorage(); } catch (_) {}
+
   var rulesApi = globalThis.LocusUrlRules;
   var state = rulesApi.normalize(null);
   var saveTimer = 0;
@@ -21,7 +23,8 @@
       var commands = await chrome.commands.getAll();
       var panelCommand = commands.find(function (command) { return command.name === "_execute_action"; });
       shortcutEl.textContent = panelCommand?.shortcut || "未设置";
-    } catch (_) {
+    } catch (err) {
+      try { if (globalThis.LocusDebug) LocusDebug.error("options", err); } catch (_) {}
       shortcutEl.textContent = "无法读取";
     }
   }
