@@ -554,6 +554,7 @@ mark.hl.active { background: var(--accent); color: #fff; box-shadow: 0 0 0 1px r
   position: absolute; border-inline: 1px solid #f97316; background: rgba(249,115,22,.13);
 }
 .field-column-highlight.header { border-top: 1px solid #f97316; border-radius: 4px 4px 0 0; }
+.field-column-highlight.detail-value { border: 1.5px solid #f97316; border-radius: 4px; }
 .field-column-status {
   position: absolute; z-index: 4; pointer-events: auto; display: flex; align-items: center; flex-wrap: wrap;
   gap: 3px 10px; padding: 6px 9px; border: 1px solid #f7b887; border-radius: 7px;

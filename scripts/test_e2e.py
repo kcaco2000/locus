@@ -671,6 +671,128 @@ def exercise_field_display(context, page, check):
         pass
 
 
+def exercise_detail_field_display(context, page, check):
+    allow_clipboard(context, page)
+    page.goto(BASE + "/detail.html", wait_until="domcontentloaded")
+    page.wait_for_function("() => window.__detailLoaded === true", timeout=20000)
+    page.wait_for_timeout(1200)
+
+    detail_score = page.evaluate(
+        """() => {
+          const expect = window.__locusDetailFieldExpect || [];
+          const host = document.querySelector('locus-root');
+          const debug = JSON.parse((host && host.getAttribute('data-locus-debug')) || '[]');
+          const preds = [];
+          debug.forEach((d) => {
+            (d.fields || []).forEach((f) => {
+              let el = null;
+              try { el = f.selector ? document.querySelector(f.selector) : null; } catch (_) {}
+              preds.push({ request: d.path, field: f.path, selector: f.selector, el, text: f.text });
+            });
+          });
+          const decoy = document.querySelector('#decoy-card');
+          const decoyHits = preds.filter((p) => decoy && p.el && (decoy === p.el || decoy.contains(p.el)));
+          const matched = [];
+          const missed = [];
+          expect.forEach((gt) => {
+            const gel = document.querySelector(gt.selector);
+            const hit = preds.find((p) => p.request === gt.request && p.field === gt.field && p.el && gel
+              && (p.el === gel || gel.contains(p.el) || p.el.contains(gel)));
+            if (hit) matched.push(gt.field);
+            else missed.push({ expect: gt, actual: preds.filter((p) => p.el && gel && (p.el === gel || gel.contains(p.el) || p.el.contains(gel))).map((p) => ({ req: p.request, field: p.field })) });
+          });
+          return {
+            matched: matched.length,
+            expected: expect.length,
+            recall: expect.length ? Math.round((matched.length / expect.length) * 1000) / 1000 : 1,
+            missed,
+            decoyHits: decoyHits.map((p) => p.request + ':' + p.field),
+            staleListHits: preds.filter((p) => p.request === '/api/activity/list').length,
+          };
+        }"""
+    )
+    print("detail fields", json.dumps(detail_score, ensure_ascii=False))
+    check("detail_field_recall", detail_score.get("recall") == 1, json.dumps(detail_score, ensure_ascii=False))
+    check("detail_field_no_decoy", len(detail_score.get("decoyHits") or []) == 0, json.dumps(detail_score, ensure_ascii=False))
+    check("detail_field_no_stale_list", detail_score.get("staleListHits") == 0, json.dumps(detail_score, ensure_ascii=False))
+
+    # Card mode hover on short text (女), unit score (10分), half-star rating, duplicate-value star ratings, readonly input
+    set_saved_field_mode(context, page, "card")
+    card = page.locator("locus-root .field-card")
+    for name, sel, want_path in [
+        ("detail_card_gender", "#f-gender", "data.gender"),
+        ("detail_card_passport", "#f-idType", "data.idType"),
+        ("detail_card_eval_score", "#eval-score", "data.evaluate.totalScore"),
+        ("detail_card_rate_content", "#r-content", "data.evaluate.contentScore"),
+        ("detail_card_rate_site", "#r-site", "data.evaluate.siteScore"),
+        ("detail_card_rate_gain", "#r-gain", "data.evaluate.gainScore"),
+        ("detail_card_readonly_input", "#in-phone", "data.contactPhone"),
+    ]:
+        page.mouse.move(10, 10)
+        page.wait_for_timeout(300)
+        loc = page.locator(sel)
+        loc.scroll_into_view_if_needed()
+        move_to_center(page, loc)
+        card.wait_for(state="visible", timeout=4000)
+        got = card.locator(".field-path").inner_text().strip()
+        check(name, got == want_path, f"got={got} want={want_path}")
+    page.screenshot(path=str(SHOT / "detail-card.png"), full_page=False)
+    page.mouse.move(10, 10)
+    card.wait_for(state="detached")
+
+    # Column mode on non-list detail page
+    page.evaluate("() => window.scrollTo(0, 0)")
+    set_saved_field_mode(context, page, "column")
+    page.locator("locus-root .field-column-label[data-path='data.gender']").wait_for(timeout=4000)
+    page.wait_for_timeout(300)
+    page.screenshot(path=str(SHOT / "detail-column.png"), full_page=False)
+
+    col_check = page.evaluate(
+        """() => {
+          const root = document.querySelector('locus-root').shadowRoot;
+          const labels = [...root.querySelectorAll('.field-column-label')];
+          const paths = new Set(labels.map((el) => el.dataset.path));
+          const want = [
+            'data.childName', 'data.gender', 'data.idType', 'data.idNo',
+            'data.phone', 'data.serviceType', 'data.enterTime', 'data.activityName',
+            'data.evaluate.childName', 'data.evaluate.totalScore', 'data.evaluate.evaluateTime',
+            'data.evaluate.comment', 'data.evaluate.contentScore', 'data.evaluate.siteScore',
+            'data.evaluate.gainScore', 'data.guardianName', 'data.contactPhone'
+          ];
+          const missing = want.filter((p) => !paths.has(p));
+          const rects = labels.map((el) => el.getBoundingClientRect());
+          let overlapLabels = 0;
+          for (let i = 0; i < rects.length; i++) {
+            for (let j = i + 1; j < rects.length; j++) {
+              const a = rects[i], b = rects[j];
+              if (Math.min(a.right, b.right) - Math.max(a.left, b.left) > 1 &&
+                  Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 1) overlapLabels++;
+            }
+          }
+          return { count: labels.length, missing, overlapLabels };
+        }"""
+    )
+    check("detail_column_labels_complete", len(col_check.get("missing") or []) == 0
+          and col_check.get("overlapLabels") == 0, json.dumps(col_check, ensure_ascii=False))
+
+    # Hover a detail column label -> shows status bar with full path and copy buttons
+    site_lbl = page.locator("locus-root .field-column-label[data-path='data.evaluate.siteScore']")
+    move_to_center(page, site_lbl)
+    status = page.locator("locus-root .field-column-status")
+    status.wait_for(state="visible", timeout=4000)
+    check("detail_column_label_status", status.locator(".field-path").inner_text() == "data.evaluate.siteScore"
+          and status.locator(".field-copy").count() == 2, status.inner_text())
+
+    # Double-click a detail column label -> copies leaf name
+    page.evaluate("() => { const t = document.querySelector('locus-root')?.shadowRoot?.querySelector('.toast'); if (t) t.hidden = true; }")
+    box = site_lbl.bounding_box()
+    page.mouse.dblclick(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+    page.locator("locus-root .toast").wait_for(state="visible", timeout=4000)
+    copied = read_clipboard(page).strip()
+    check("detail_column_label_dblclick_copy", copied == "siteScore", copied)
+    set_saved_field_mode(context, page, "card")
+
+
 EXAMPLE_URL = "https://skcados-test.iktapp.com/adosadminfront/apis/dashboard/config/overview"
 
 
@@ -684,6 +806,9 @@ def run_url_rule_unit_tests() -> None:
     response_view = subprocess.run(["node", str(ROOT / "scripts" / "test_response_view.js")], text=True)
     if response_view.returncode != 0:
         raise RuntimeError("response view unit tests failed")
+    detail_align = subprocess.run(["node", str(ROOT / "scripts" / "test_detail_align.js")], text=True)
+    if detail_align.returncode != 0:
+        raise RuntimeError("detail align unit tests failed")
 
 
 def format_duration(ms) -> str:
@@ -1419,7 +1544,7 @@ def main() -> int:
             page.locator("locus-root [data-role=version]").wait_for()
             check(
                 "panel_footer_version",
-                page.locator("locus-root [data-role=version]").inner_text().strip() == "版本 1.18.9",
+                page.locator("locus-root [data-role=version]").inner_text().strip() == "版本 1.19.0",
                 page.locator("locus-root [data-role=version]").inner_text(),
             )
             check(
@@ -1855,7 +1980,7 @@ def main() -> int:
             stat_card = page.locator("locus-root .field-card")
             stat_card.wait_for()
             check("field_column_keeps_non_table_detail", stat_card.locator(".field-path").inner_text() == "data.activeUsers"
-                  and page.locator("locus-root .field-column-label").count() == 0
+                  and page.locator("locus-root .field-column-label[data-path='data.activeUsers']").count() == 1
                   and not page.locator("locus-root .tooltip").is_visible(), stat_card.inner_text())
             page.screenshot(path=str(SHOT / "number-fields.png"), full_page=False)
             print("wrote", SHOT / "number-fields.png")
@@ -2964,6 +3089,7 @@ def main() -> int:
             check("table_field_precision", table_fields.get("precision") == 1, json.dumps(table_fields, ensure_ascii=False))
             check("table_field_recall", table_fields.get("recall") == 1, json.dumps(table_fields, ensure_ascii=False))
             exercise_field_display(context, page, check)
+            exercise_detail_field_display(context, page, check)
             baseline = {
                 "matcher": "before",
                 "note": "同一评测页上，改匹配算法之前测得的结果。",

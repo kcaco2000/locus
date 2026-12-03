@@ -10,6 +10,7 @@ function installFieldDisplay(__locusCtx) {
   const displayHits = __locusCtx.displayHits;
   const columnViews = __locusCtx.columnViews;
   const rowHeaderViews = __locusCtx.rowHeaderViews;
+  const detailViews = __locusCtx.detailViews;
   const headerPads = __locusCtx.headerPads;
   const LABEL_H = __locusCtx.LABEL_H;
   const LABEL_PAD = __locusCtx.LABEL_PAD;
@@ -51,18 +52,32 @@ function rectsIntersect(a, b) {
   }
 
 function currentFieldValue(hit) {
-    if (!hit.el.isConnected) return null;
+    if (!hit.el || !hit.el.isConnected) return null;
+    if (hit.matchedRating != null) {
+      const rating = __locusCtx.readRatingValue(hit.el);
+      return rating && Math.abs(rating.value - hit.matchedRating) <= 1e-6 ? hit.text : null;
+    }
+    if (hit.control) {
+      const ctrl = __locusCtx.readControlValue(hit.el);
+      return ctrl && ctrl.text === hit.matchedText ? hit.text : null;
+    }
+    if (hit.inline) {
+      const cell = __locusCtx.cellParts(hit.el);
+      return cell.text === hit.matchedText ? hit.text : null;
+    }
     if (hit.composite) return __locusCtx.compositeNumber(hit.el) === hit.matchedText ? hit.text : null;
     if (hit.node) {
       const text = hit.node.nodeValue.replace(/\s+/g, " ").trim();
       return hit.node.parentElement === hit.el && text === hit.matchedText ? hit.text : null;
     }
     const cell = __locusCtx.cellParts(hit.el);
-    return cell.text === hit.matchedText && cell.title === hit.matchedTitle ? cell.text : null;
+    return cell.text === hit.matchedText && cell.title === hit.matchedTitle ? (cell.text || cell.title) : null;
   }
 
 function fieldAnchor(hit) {
-    return hit.el.closest("td, [role=cell], [role=gridcell]") || hit.el;
+    const cell = hit.el.closest("td, [role=cell], [role=gridcell]");
+    if (cell && (!hit.labelEl || !cell.contains(hit.labelEl))) return cell;
+    return hit.el;
   }
 
 function fieldPageElementAt(x, y) {
@@ -122,25 +137,42 @@ function headerTextRect(header) {
           return node.nodeValue && node.nodeValue.trim() ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT;
         }
       });
-      const text = walker.nextNode();
-      if (!text) return header.getBoundingClientRect();
-      const range = document.createRange();
-      range.selectNodeContents(text);
-      const box = range.getBoundingClientRect();
-      if (!(box.width || box.height)) return header.getBoundingClientRect();
-      const parent = text.parentElement || header;
-      const style = getComputedStyle(parent);
-      const fontSize = parseFloat(style.fontSize) || 14;
-      let width = box.width;
-      try {
-        const canvas = headerTextRect.canvas || (headerTextRect.canvas = document.createElement("canvas"));
-        const ctx = canvas.getContext("2d");
-        ctx.font = style.font;
-        width = ctx.measureText(text.nodeValue.replace(/\s+/g, " ").trim()).width;
-      } catch (_) {}
-      const glyphHeight = Math.min(box.height, fontSize * 1.35);
-      const mid = (box.top + box.bottom) / 2;
-      return new DOMRect(box.left, mid - glyphHeight / 2, Math.min(box.width, width), glyphHeight);
+      const nodes = [];
+      let t;
+      while ((t = walker.nextNode()) && nodes.length < 8) nodes.push(t);
+      if (!nodes.length) return header.getBoundingClientRect();
+      if (nodes.length === 1) {
+        const text = nodes[0];
+        const range = document.createRange();
+        range.selectNodeContents(text);
+        const box = range.getBoundingClientRect();
+        if (!(box.width || box.height)) return header.getBoundingClientRect();
+        const parent = text.parentElement || header;
+        const style = getComputedStyle(parent);
+        const fontSize = parseFloat(style.fontSize) || 14;
+        let width = box.width;
+        try {
+          const canvas = headerTextRect.canvas || (headerTextRect.canvas = document.createElement("canvas"));
+          const ctx = canvas.getContext("2d");
+          ctx.font = style.font;
+          width = ctx.measureText(text.nodeValue.replace(/\s+/g, " ").trim()).width;
+        } catch (_) {}
+        const glyphHeight = Math.min(box.height, fontSize * 1.35);
+        const mid = (box.top + box.bottom) / 2;
+        return new DOMRect(box.left, mid - glyphHeight / 2, Math.min(box.width, width), glyphHeight);
+      }
+      let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
+      for (let i = 0; i < nodes.length; i++) {
+        const range = document.createRange();
+        range.selectNodeContents(nodes[i]);
+        const b = range.getBoundingClientRect();
+        if (!(b.width || b.height)) continue;
+        if (b.left < left) left = b.left;
+        if (b.top < top) top = b.top;
+        if (b.right > right) right = b.right;
+        if (b.bottom > bottom) bottom = b.bottom;
+      }
+      if (left < right && top < bottom) return new DOMRect(left, top, right - left, bottom - top);
     } catch (_) {}
     return header.getBoundingClientRect();
   }
@@ -149,15 +181,28 @@ function refreshRowHeaders() {
     rowHeaderViews.clear();
     const byTable = new Map();
     for (const [cell, hit] of displayHits) {
-      if (cell.tagName !== "TD" || currentFieldValue(hit) === null) continue;
+      if (currentFieldValue(hit) === null) continue;
       const table = cell.closest("table");
-      if (!table || (table.closest && table.closest(".el-table__fixed, .el-table__fixed-right"))) continue;
+      if (!table || (table.closest && table.closest(".el-table__fixed, .el-table__fixed-right, .el-table"))) continue;
       if (table.tHead && tableHeaders(table).size) continue;
-      const row = cell.parentElement;
-      if (!row) continue;
-      const header = Array.from(row.cells || []).find(function (item) {
-        return item.tagName === "TH" && item !== cell && item.scope !== "col";
-      });
+      let header = null;
+      if (hit.labelEl && hit.labelEl.isConnected && table.contains(hit.labelEl) && hit.labelEl !== cell) {
+        header = hit.labelEl;
+      } else if (cell.tagName === "TD") {
+        const row = cell.parentElement;
+        if (!row) continue;
+        const cells = Array.from(row.cells || []);
+        const idx = cells.indexOf(cell);
+        for (let c = idx - 1; c >= 0; c--) {
+          if (cells[c].tagName === "TH" && cells[c].scope !== "col") { header = cells[c]; break; }
+          if (cells[c].tagName === "TD") break;
+        }
+        if (!header) {
+          header = cells.find(function (item) {
+            return item.tagName === "TH" && item !== cell && item.scope !== "col";
+          }) || null;
+        }
+      }
       if (!header) continue;
       if (!byTable.has(table)) byTable.set(table, new Map());
       const headers = byTable.get(table);
@@ -175,6 +220,43 @@ function refreshRowHeaders() {
     for (const [table, headers] of byTable) {
       if (!headers.size) continue;
       rowHeaderViews.set(table, { root: table, headers: headers });
+    }
+  }
+
+function refreshDetailViews() {
+    detailViews.clear();
+    const tableRoots = new Set();
+    for (const view of new Set(columnViews.values())) tableRoots.add(view.root);
+    for (const view of rowHeaderViews.values()) tableRoots.add(view.root);
+
+    const byRoot = new Map();
+    for (const [anchor, hit] of displayHits) {
+      if (currentFieldValue(hit) === null) continue;
+      if (!hit.sectionEl || !hit.sectionEl.isConnected) continue;
+      let inTable = false;
+      for (const root of tableRoots) {
+        if (root === anchor || (root.contains && root.contains(anchor))) { inTable = true; break; }
+      }
+      if (inTable) continue;
+      const labelAnchor = (hit.labelEl && hit.labelEl.isConnected) ? hit.labelEl : anchor;
+      if (!byRoot.has(hit.sectionEl)) byRoot.set(hit.sectionEl, new Map());
+      const entries = byRoot.get(hit.sectionEl);
+      const prev = entries.get(labelAnchor);
+      if (!prev || hit.score > prev.hit.score) {
+        entries.set(labelAnchor, {
+          path: hit.path,
+          recordId: hit.recordId,
+          cell: anchor,
+          labelEl: (hit.labelEl && hit.labelEl.isConnected) ? hit.labelEl : null,
+          inline: !!hit.inline,
+          hit: hit,
+          byRow: new Map([[0, hit]])
+        });
+      }
+    }
+    for (const [root, entries] of byRoot) {
+      if (!entries.size) continue;
+      detailViews.set(root, { root: root, entries: entries });
     }
   }
 
@@ -257,6 +339,8 @@ function refreshColumns() {
       }
     }
 
+    refreshDetailViews();
+
     if (__locusCtx.activeColumn) {
       const match = __locusCtx.activeColumn.anchor.isConnected && columnAt(__locusCtx.activeColumn.anchor);
       // Background rematching must not cancel a user's pending pointer leave.
@@ -334,6 +418,7 @@ function reserveHeaderRoom() {
     }
     for (const view of rowHeaderViews.values()) {
       for (const [header, column] of view.headers) {
+        if (header.tagName !== "TH" && header.tagName !== "TD") continue;
         if (labelFitsBeside(header, column.path)) continue;
         added = ensureHeaderPad(header) || added;
         keep.add(header);
@@ -461,6 +546,183 @@ function appendFieldLabel(fragment, header, path, selected, place) {
     fragment.append(label);
   }
 
+function rectsOverlapTight(a, b) {
+    const overlapW = Math.min(a.right, b.right) - Math.max(a.left, b.left);
+    const overlapH = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+    return overlapW > 1 && overlapH > 1;
+  }
+
+function detailContentRect(el, hit) {
+    if (!el || !el.isConnected) return new DOMRect(0, 0, 0, 0);
+    if (hit && (hit.matchedRating != null || hit.control)) return el.getBoundingClientRect();
+    return headerTextRect(el);
+  }
+
+function collectDetailObstacles(view) {
+    const list = [];
+    for (const entry of view.entries.values()) {
+      if (entry.labelEl && !entry.inline && entry.labelEl.isConnected) {
+        const lr = headerTextRect(entry.labelEl);
+        if (lr.width > 1 && lr.height > 1) list.push(lr);
+      }
+      if (entry.cell && entry.cell.isConnected) {
+        const vr = detailContentRect(entry.cell, entry.hit);
+        if (vr.width > 1 && vr.height > 1) list.push(vr);
+      }
+    }
+    if (view.root && view.root.isConnected) {
+      try {
+        const walker = document.createTreeWalker(view.root, NodeFilter.SHOW_TEXT, {
+          acceptNode: function (node) {
+            const p = node.parentElement;
+            if (!p || __locusCtx.SKIP_TAGS.has(p.tagName) || __locusCtx.isOurNode(p)) return NodeFilter.FILTER_REJECT;
+            if (!node.nodeValue || !node.nodeValue.trim()) return NodeFilter.FILTER_REJECT;
+            return NodeFilter.FILTER_ACCEPT;
+          }
+        });
+        let count = 0;
+        let tn;
+        while ((tn = walker.nextNode()) && count < 120) {
+          count++;
+          const p = tn.parentElement;
+          if (!p || !__locusCtx.isVisible(p)) continue;
+          const range = document.createRange();
+          range.selectNodeContents(tn);
+          const r = range.getBoundingClientRect();
+          if (r.width > 1 && r.height > 1) list.push(r);
+        }
+      } catch (_) {}
+      if (view.root.querySelectorAll) {
+        const extras = view.root.querySelectorAll("img, input, textarea, select, h1, h2, h3, h4, h5, h6");
+        for (let i = 0; i < extras.length && i < 30; i++) {
+          if (!__locusCtx.isVisible(extras[i])) continue;
+          const r = extras[i].getBoundingClientRect();
+          if (r.width > 1 && r.height > 1) list.push(r);
+        }
+      }
+    }
+    return list;
+  }
+
+function appendDetailFieldLabel(fragment, labelAnchor, entry, selected, ctx) {
+    const leaf = leafName(entry.path);
+    if (!leaf) return null;
+    const wantW = Math.max(24, Math.min(136, Math.ceil(leaf.length * 6.8 + 10)));
+    const minW = Math.min(wantW, 32);
+    const clip = ctx.clip;
+    const rootRect = intersectRects(ctx.rootRect, clip);
+    if (rootRect.width < 24 || rootRect.height < LABEL_H) return null;
+
+    const valRect = entry.cell.getBoundingClientRect();
+    const valText = detailContentRect(entry.cell, entry.hit);
+    const hasLabel = !!(entry.labelEl && !entry.inline && entry.labelEl.isConnected);
+    const lblRect = hasLabel ? entry.labelEl.getBoundingClientRect() : null;
+    const lblText = hasLabel ? headerTextRect(entry.labelEl) : null;
+
+    function fitBox(left, top, maxRight) {
+      const lo = Math.max(clip.left + 1, rootRect.left + 1);
+      const hi = Math.min(clip.right - 1, rootRect.right - 1, maxRight);
+      if (left < lo) left = lo;
+      const avail = hi - left;
+      if (avail < minW) return null;
+      if (top < clip.top + 1 || top + LABEL_H > clip.bottom - 1) return null;
+      if (top < rootRect.top - 2 || top + LABEL_H > rootRect.bottom + 4) return null;
+      return new DOMRect(left, top, Math.min(wantW, avail), LABEL_H);
+    }
+
+    function maxClearRight(left, top, limit) {
+      let right = limit;
+      const band = new DOMRect(left, top, Math.max(0, limit - left), LABEL_H);
+      for (let i = 0; i < ctx.obstacles.length; i++) {
+        const obs = ctx.obstacles[i];
+        if (!rectsOverlapTight(band, obs)) continue;
+        if (obs.left >= left - 1) right = Math.min(right, obs.left - 3);
+      }
+      for (let i = 0; i < ctx.placed.length; i++) {
+        const prev = ctx.placed[i];
+        if (!rectsOverlapTight(band, prev)) continue;
+        if (prev.left >= left - 1) right = Math.min(right, prev.left - 3);
+      }
+      return right;
+    }
+
+    function clearOfAll(box) {
+      if (!box || box.width < minW) return false;
+      for (let i = 0; i < ctx.obstacles.length; i++) {
+        if (rectsOverlapTight(box, ctx.obstacles[i])) return false;
+      }
+      for (let i = 0; i < ctx.placed.length; i++) {
+        if (rectsOverlapTight(box, ctx.placed[i])) return false;
+      }
+      return true;
+    }
+
+    const candidates = [];
+    function pushCandidate(left, top, limit) {
+      const clearRight = maxClearRight(left, top, limit);
+      const box = fitBox(left, top, clearRight);
+      if (box) candidates.push(box);
+    }
+
+    if (hasLabel) {
+      const stacked = valRect.top >= lblRect.bottom - 4;
+      if (entry.hit && entry.hit.matchedRating != null) {
+        // Rating rows: keep field labels cleanly aligned to the right of the stars first
+        pushCandidate(valText.right + 6, valText.top + (valText.height - LABEL_H) / 2, rootRect.right - 2);
+        pushCandidate(lblText.left, lblText.bottom + 2, rootRect.right - 2);
+        pushCandidate(lblText.left, lblText.top - LABEL_H - 2, rootRect.right - 2);
+      } else if (stacked) {
+        // Vertical KV card (e.g. .stat): label above value -> place pill beside label text first
+        pushCandidate(lblText.right + 6, lblText.top + (lblText.height - LABEL_H) / 2, lblRect.right - 2);
+        pushCandidate(valText.right + 6, valText.top + (valText.height - LABEL_H) / 2, rootRect.right - 2);
+        pushCandidate(lblText.left, lblText.bottom + 2, lblRect.right - 2);
+      } else {
+        // Horizontal KV row (e.g. form / descriptions): try below label, then beside value, then beside/above label
+        const belowTop = lblText.bottom + 2;
+        let textAlign = "";
+        try { textAlign = getComputedStyle(entry.labelEl).textAlign || ""; } catch (_) {}
+        const rightAligned = textAlign === "right" || textAlign === "end" ||
+          (lblRect.width > lblText.width + 12 && (lblRect.right - lblText.right) <= 28);
+        if (rightAligned) {
+          const rightLeft = Math.max(lblRect.left + 1, lblText.right - wantW);
+          pushCandidate(rightLeft, belowTop, Math.min(rootRect.right - 2, valText.left - 4));
+        }
+        pushCandidate(lblText.left, belowTop, rootRect.right - 2);
+        pushCandidate(valText.right + 6, valText.top + (valText.height - LABEL_H) / 2, rootRect.right - 2);
+        pushCandidate(lblText.right + 6, lblText.top + (lblText.height - LABEL_H) / 2, valText.left - 4);
+        pushCandidate(lblText.left, lblText.top - LABEL_H - 2, rootRect.right - 2);
+      }
+    } else {
+      // Unlabeled card value or inline "Label：Value": beside value, then below, then above
+      pushCandidate(valText.right + 6, valText.top + (valText.height - LABEL_H) / 2, rootRect.right - 2);
+      pushCandidate(valText.left, valText.bottom + 2, rootRect.right - 2);
+      pushCandidate(valText.left, valText.top - LABEL_H - 2, rootRect.right - 2);
+    }
+
+    let chosen = null;
+    for (let i = 0; i < candidates.length; i++) {
+      if (!clearOfAll(candidates[i])) continue;
+      if (!chosen || (candidates[i].width >= wantW && chosen.width < wantW)) {
+        chosen = candidates[i];
+        if (chosen.width >= wantW) break;
+      }
+    }
+    if (!chosen) return null;
+
+    ctx.placed.push(chosen);
+    const label = document.createElement("span");
+    label.className = "field-column-label" + (selected ? " active" : "");
+    label.dataset.path = entry.path;
+    label.textContent = leaf;
+    label.title = entry.path;
+    label._header = labelAnchor;
+    label.style.left = chosen.left + "px";
+    label.style.top = chosen.top + "px";
+    label.style.width = chosen.width + "px";
+    fragment.append(label);
+    return label;
+  }
+
 function appendColumnHighlight(fragment, rect, part) {
     const highlight = document.createElement("div");
     highlight.className = "field-column-highlight " + part;
@@ -520,6 +782,27 @@ function drawColumns() {
         });
       }
     }
+    for (const view of detailViews.values()) {
+      if (!view.root.isConnected) continue;
+      const rootRect = view.root.getBoundingClientRect();
+      if (!rectsIntersect(rootRect, viewport)) continue;
+      const clip = fieldClip(view.root, viewport);
+      const obstacles = collectDetailObstacles(view);
+      for (const [anchorEl, entry] of view.entries) {
+        if (!anchorEl.isConnected || !entry.cell.isConnected) continue;
+        const selected = selectedColumn === entry;
+        if (selected) {
+          const valRect = intersectRects(entry.cell.getBoundingClientRect(), fieldClip(entry.cell, viewport));
+          if (valRect.width > 1 && valRect.height > 1) appendColumnHighlight(fragment, valRect, "detail-value");
+        }
+        appendDetailFieldLabel(fragment, anchorEl, entry, selected, {
+          rootRect: rootRect,
+          clip: clip,
+          obstacles: obstacles,
+          placed: placed
+        });
+      }
+    }
     layer.replaceChildren(fragment);
 
     if (!__locusCtx.activeColumn) return;
@@ -567,6 +850,7 @@ function setColumnTracking(on) {
       __locusCtx.columnFrame = 0;
       columnViews.clear();
       rowHeaderViews.clear();
+      detailViews.clear();
       restoreHeaderPads(null);
       __locusCtx.shadow().querySelector(".field-columns").replaceChildren();
       if (state.annotateOn) __locusCtx.renderOverlays();
@@ -593,17 +877,26 @@ function columnAt(cell) {
         return { root: rowView.root, column: column, hit: matched ? column.hit : null, value: matched ? value : null };
       }
     }
-    const view = columnViews.get(table);
-    if (!view) return null;
-    const header = view.heads.get(cell);
-    if (header) return { root: view.root, column: header, hit: null, value: null };
-    const slot = view.slots.get(cell);
-    const column = slot && view.body.get(slot.column);
-    if (!column) return null;
-    const hit = column.byRow.get(slot.row);
-    const value = hit ? currentFieldValue(hit) : null;
-    const matched = value !== null && (fieldAnchor(hit) === cell || __locusCtx.cellParts(cell).text === __locusCtx.cellParts(fieldAnchor(hit)).text);
-    return { root: view.root, column, hit: matched ? hit : null, value: matched ? value : null };
+    const view = table && columnViews.get(table);
+    if (view) {
+      const header = view.heads.get(cell);
+      if (header) return { root: view.root, column: header, hit: null, value: null };
+      const slot = view.slots.get(cell);
+      const column = slot && view.body.get(slot.column);
+      if (!column) return null;
+      const hit = column.byRow.get(slot.row);
+      const value = hit ? currentFieldValue(hit) : null;
+      const matched = value !== null && (fieldAnchor(hit) === cell || __locusCtx.cellParts(cell).text === __locusCtx.cellParts(fieldAnchor(hit)).text);
+      return { root: view.root, column, hit: matched ? hit : null, value: matched ? value : null };
+    }
+    for (const detailView of detailViews.values()) {
+      const entry = detailView.entries.get(cell);
+      if (!entry) continue;
+      const value = currentFieldValue(entry.hit);
+      const matched = value !== null;
+      return { root: detailView.root, column: entry, hit: matched ? entry.hit : null, value: matched ? value : null };
+    }
+    return null;
   }
 
 function keepColumnOpen() {

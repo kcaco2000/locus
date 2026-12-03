@@ -126,6 +126,79 @@ for _rec in CHILD_SEARCH:
 
 USER_INFO = {"nickname": "管理员", "city": "杭州市", "loginDate": "2022-04-14", "orgName": "杭州市妇幼保健院"}
 CHILD_STATS = {"firstScreen": 3, "reScreen": 1, "archived": 10}
+ACTIVITY_LIST = {
+    "code": 0,
+    "msg": "success",
+    "data": {
+        "total": 10,
+        "size": 10,
+        "current": 1,
+        "records": [
+            {
+                "id": 10,
+                "childName": "儿童1",
+                "gender": "女",
+                "idType": "护照",
+                "idNo": "16363366",
+                "phone": "18367196799",
+                "serviceType": "养育照护活动",
+                "enterTime": "2024-10-12 19:03:17",
+                "activityName": "测试活动1012",
+            },
+            {
+                "id": 11,
+                "childName": "儿童2",
+                "gender": "男",
+                "idType": "居民身份证",
+                "idNo": "330106202005060012",
+                "phone": "13912345678",
+                "serviceType": "亲子阅读活动",
+                "enterTime": "2024-10-13 10:00:00",
+                "activityName": "秋季绘本共读",
+            },
+        ],
+    },
+}
+ACTIVITY_DETAIL = {
+    "code": 0,
+    "msg": "success",
+    "data": {
+        "id": 10,
+        "status": 5,
+        "childName": "儿童1",
+        "gender": "女",
+        "idType": "护照",
+        "idNo": "16363366",
+        "phone": "18367196799",
+        "serviceType": "养育照护活动",
+        "enterTime": "2024-10-12 19:03:17",
+        "activityName": "测试活动1012",
+        "evaluate": {
+            "id": 5,
+            "childName": "儿童1",
+            "totalScore": 10,
+            "evaluateTime": "2024-10-12 20:15:00",
+            "comment": "愿意继续参加相关活动",
+            "contentScore": 4.5,
+            "siteScore": 5,
+            "gainScore": 5,
+        },
+    },
+}
+ACTIVITY_EXTRA = {
+    "code": 0,
+    "msg": "success",
+    "data": {
+        "guardianName": "林女士",
+        "relation": "母亲",
+        "contactPhone": "13857198821",
+        "orgName": "杭州市西湖区托育服务中心",
+        "city": "杭州市",
+        "district": "西湖区",
+        "address": "文三路198号托育综合楼",
+        "remark": "对牛奶轻度过敏",
+    },
+}
 REGION_PROBE_HTML = """<!doctype html><html><head><meta charset="utf-8"><style>
 body { margin:40px; min-height:800px; }
 section { width:400px; min-height:80px; padding:16px; border:1px solid; }
@@ -227,6 +300,12 @@ class Handler(SimpleHTTPRequestHandler):
             return self._json({"code": 0, "data": CHILD_STATS}, delay=0.05)
         if path == "/api/children/detail":
             return self._json({"code": 0, "data": CHILD_PAGE[8]}, delay=0.05)
+        if path == "/api/activity/list":
+            return self._json(ACTIVITY_LIST, delay=0.04)
+        if path == "/api/activity/detail":
+            return self._json(ACTIVITY_DETAIL, delay=0.06)
+        if path == "/api/activity/extra":
+            return self._json(ACTIVITY_EXTRA, delay=0.05)
         if path == "/region-probe.html":
             body = REGION_PROBE_HTML.encode("utf-8")
             self.send_response(200)

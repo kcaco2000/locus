@@ -56,7 +56,14 @@ function numberForms(n) {
       add(trimFixed(p, 1) + "%");
     }
     if (abs >= 1e12 && abs < 1e14) {
-      try { add(new Date(n).toISOString().slice(0, 10)); } catch (_) {}
+      try {
+        const d = new Date(n);
+        add(d.toISOString().slice(0, 10));
+        const y = d.getFullYear();
+        const mo = String(d.getMonth() + 1).padStart(2, "0");
+        const da = String(d.getDate()).padStart(2, "0");
+        add(y + "-" + mo + "-" + da);
+      } catch (_) {}
     }
     return forms;
   }
@@ -1160,6 +1167,11 @@ function startObserver() {
             } else if (attr === "hidden") {
               __locusCtx.pendingMuts.push(m);
               dirty = true;
+            } else if (attr === "aria-valuenow") {
+              const curVal = target && target.getAttribute ? target.getAttribute("aria-valuenow") : "";
+              if (m.oldValue === curVal) continue;
+              __locusCtx.pendingMuts.push(m);
+              dirty = true;
             }
           }
         }
@@ -1170,7 +1182,7 @@ function startObserver() {
         if (dirty || __locusCtx.pendingMuts.length || pendingClassTargets.size) scheduleMatch();
       });
       obs.observe(root, { childList: true, subtree: true, characterData: true, characterDataOldValue: true,
-        attributes: true, attributeOldValue: true, attributeFilter: ["hidden", "style", "class", "title"] });
+        attributes: true, attributeOldValue: true, attributeFilter: ["hidden", "style", "class", "title", "aria-valuenow"] });
     } catch (err) { __locusCtx.reportDebug("observer", err); }
   }
   __locusCtx.hasCjk = hasCjk;
