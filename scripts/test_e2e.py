@@ -1184,7 +1184,7 @@ def main() -> int:
             page.locator("locus-root [data-role=version]").wait_for()
             check(
                 "panel_footer_version",
-                page.locator("locus-root [data-role=version]").inner_text().strip() == "版本 1.17.0",
+                page.locator("locus-root [data-role=version]").inner_text().strip() == "版本 1.18.2",
                 page.locator("locus-root [data-role=version]").inner_text(),
             )
             check(

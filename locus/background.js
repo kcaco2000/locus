@@ -49,9 +49,20 @@ function isUninjectable(url) {
   return !url || /^(chrome|chrome-extension|edge|about|devtools|chrome-search):/i.test(url);
 }
 
-function handleActionClick(tab) {
+function togglePanel(tab) {
   if (!tab || tab.id == null || isUninjectable(tab.url || "")) return;
   sendToTab(tab.id, { type: "command", cmd: "toggle-panel" }, 0);
+}
+
+function handleActionClick(tab) {
+  if (tab && tab.id != null && tab.url) {
+    togglePanel(tab);
+    return;
+  }
+  const lookup = tab && tab.id != null
+    ? chrome.tabs.get(tab.id).catch(() => null)
+    : chrome.tabs.query({ active: true, currentWindow: true }).then((tabs) => tabs[0] || null);
+  Promise.resolve(lookup).then(togglePanel).catch(() => {});
 }
 self.handleActionClick = handleActionClick;
 
@@ -76,6 +87,17 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
     if (type === "capture" && tabId != null) {
       pushRecord(tabId, message.record);
+      sendResponse({ ok: true });
+      return false;
+    }
+
+    if (type === "drop-records" && tabId != null) {
+      const ids = new Set(Array.isArray(message.ids) ? message.ids : []);
+      if (ids.size) {
+        const list = listFor(tabId).filter((record) => !ids.has(record.id));
+        tabRecords.set(tabId, list);
+        updateBadge(tabId);
+      }
       sendResponse({ ok: true });
       return false;
     }

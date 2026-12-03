@@ -61,6 +61,8 @@
     panelWidth: 0,
     panelHeight: 0,
     filters: { q: "", method: "", status: "", minDuration: 0 },
+    hiddenEndpoints: [],
+    hiddenOpen: false,
     collapsedSections: new Set(),
     host: null,
     uiBound: false
@@ -153,6 +155,7 @@
   function ingest(record) {
     if (!record || !record.id) return;
     if (record.url && /^(chrome|chrome-extension|moz-extension|about|devtools|edge):/i.test(record.url)) return;
+    if (isHiddenRecord(record)) return;
     const existing = state.records.findIndex((r) => r.id === record.id);
     if (existing >= 0) state.records[existing] = record;
     else state.records.push(record);
@@ -1689,14 +1692,53 @@
   display: grid; gap: 8px; align-items: center; cursor: pointer;
   transition: background .12s ease;
 }
-.row { grid-template-columns: 52px minmax(0, 1fr) 42px 56px; padding: 8px 12px; border-left: 3px solid transparent; }
+.row { grid-template-columns: 52px minmax(0, 1fr); align-items: start; padding: 8px 12px; border-left: 3px solid transparent; }
+.row .method { margin-top: 1px; }
 .row:hover, .srow:hover { background: rgba(255,255,255,.045); }
 .row.on { background: rgba(232,93,4,.16); border-left-color: var(--c, var(--accent)); }
-.row .url, .srow .ep {
+.row .url, .srow .ep, .hide-row .ep {
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   font-family: "IBM Plex Mono", ui-monospace, monospace; font-size: 11.5px; color: #ddd6ca;
 }
-.row .st, .row .dur { font-size: 11px; font-variant-numeric: tabular-nums; text-align: right; color: var(--muted); }
+.url-cell { min-width: 0; }
+.row .meta { display: flex; gap: 10px; align-items: baseline; margin-top: 2px; }
+.row .sub {
+  display: block; margin-top: 2px;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: 10.5px; color: var(--muted);
+}
+.row-hide {
+  display: none; margin-top: 3px; height: 20px; padding: 0 8px; border-radius: 999px;
+  border: 1px solid rgba(232,93,4,.45); background: rgba(232,93,4,.16); color: #ffc09a;
+  font: inherit; font-size: 10.5px; line-height: 1; cursor: pointer;
+}
+.row:hover .row-hide, .row:focus-within .row-hide { display: inline-flex; align-items: center; }
+.hidden-wrap { position: relative; flex: none; }
+.hidden-wrap[hidden], .hide-pop[hidden] { display: none !important; }
+.hidden-chip {
+  appearance: none; height: 26px; padding: 0 10px; border-radius: 999px; cursor: pointer;
+  border: 1px solid rgba(232,93,4,.5); background: rgba(232,93,4,.22); color: #ffc09a;
+  font: inherit; font-size: 12px;
+}
+.hidden-chip[aria-expanded="true"] { background: rgba(232,93,4,.32); }
+.hide-pop {
+  position: absolute; top: calc(100% + 6px); left: 0; z-index: 4;
+  width: 300px; max-height: 240px; overflow: auto; padding: 8px; border-radius: 12px;
+  background: var(--surface); border: 1px solid var(--line);
+  box-shadow: 0 16px 40px rgba(0,0,0,.45), 0 0 0 1px rgba(0,0,0,.35);
+}
+.hide-pop h3 { margin: 2px 6px 8px; font-size: 12px; font-weight: 650; }
+.hide-row {
+  display: grid; grid-template-columns: 52px minmax(0, 1fr) auto;
+  gap: 8px; align-items: center; padding: 4px 6px;
+}
+.hide-restore {
+  appearance: none; height: 24px; padding: 0 8px; border-radius: 7px; cursor: pointer;
+  border: 1px solid var(--line); background: var(--raised); color: var(--ink);
+  font: inherit; font-size: 11px;
+}
+.hide-note { margin: 6px 6px 2px; color: var(--muted); font-size: 11px; line-height: 1.45; }
+.row .st, .row .dur { font-size: 11px; font-variant-numeric: tabular-nums; text-align: left; color: var(--muted); }
 .row .st.s2 { color: var(--teal); }
 .row .st.s4, .row .st.s5, .row .st.fail { color: #ff8f70; }
 .empty { padding: 36px 20px; text-align: center; color: var(--muted); }
@@ -3304,8 +3346,244 @@ mark.hl.active { background: var(--accent); color: #fff; box-shadow: 0 0 0 1px r
     return duration > min;
   }
 
+  let searchTimer = null;
+  let hiddenWriteSeq = 0;
+
+  function queryText() {
+    return (state.filters.q || "").trim().toLowerCase();
+  }
+
+  function cheapSearchBlob(rec) {
+    return ((rec.method || "") + " " + (rec.url || "") + " " + (rec.requestBody || "") + " " + (rec.status || "")).toLowerCase();
+  }
+
+  function fieldLeaf(path) {
+    const clean = String(path || "").replace(/\[\d+\]/g, "");
+    const parts = clean.split(".").filter(Boolean);
+    const leaf = parts.length ? parts[parts.length - 1] : "";
+    if (!leaf || leaf === "text" || leaf === "value") return "";
+    return leaf;
+  }
+
+  function responseSearchHit(rec, q) {
+    if (!rec || !q) return null;
+    if (rec._searchQ === q && Object.prototype.hasOwnProperty.call(rec, "_searchHit")) return rec._searchHit;
+    let hit = null;
+    const fields = ensureFields(rec);
+    for (let i = 0; i < fields.length; i++) {
+      const field = fields[i];
+      const text = String(field.text == null ? "" : field.text);
+      const path = String(field.path || "");
+      if (text.toLowerCase().indexOf(q) !== -1 || path.toLowerCase().indexOf(q) !== -1) {
+        hit = { path: path, text: text, leaf: fieldLeaf(path), raw: false };
+        break;
+      }
+    }
+    if (!hit) {
+      const body = rec.responseBody == null ? "" : String(rec.responseBody);
+      if (body.toLowerCase().indexOf(q) !== -1) hit = { path: "", text: "", leaf: "", raw: true };
+    }
+    rec._searchQ = q;
+    rec._searchHit = hit;
+    return hit;
+  }
+
+  function responseHintFor(rec) {
+    const q = queryText();
+    if (!q || !rec) return null;
+    if (cheapSearchBlob(rec).indexOf(q) !== -1) return null;
+    return responseSearchHit(rec, q);
+  }
+
+  function searchSnippet(text, q) {
+    const raw = String(text || "");
+    if (raw.length <= 28) return raw;
+    const at = raw.toLowerCase().indexOf(q);
+    if (at < 0) return raw.slice(0, 28) + "…";
+    const start = Math.max(0, at - 8);
+    const end = Math.min(raw.length, at + q.length + 10);
+    return (start ? "…" : "") + raw.slice(start, end) + (end < raw.length ? "…" : "");
+  }
+
+  function markQuery(text, q) {
+    const raw = String(text || "");
+    const at = raw.toLowerCase().indexOf(q);
+    if (at < 0) return esc(raw);
+    return esc(raw.slice(0, at)) + '<mark class="hl">' + esc(raw.slice(at, at + q.length)) + "</mark>" + esc(raw.slice(at + q.length));
+  }
+
+  function searchSubHtml(rec) {
+    const hit = responseHintFor(rec);
+    if (!hit) return "";
+    const q = queryText();
+    if (hit.text && hit.text.toLowerCase().indexOf(q) !== -1 && hit.leaf) {
+      return '<span class="sub">' + esc(hit.leaf) + " · " + markQuery(searchSnippet(hit.text, q), q) + "</span>";
+    }
+    if (hit.leaf) return '<span class="sub">' + esc(hit.leaf) + "</span>";
+    if (hit.path) return '<span class="sub">' + esc(hit.path) + "</span>";
+    return '<span class="sub">响应正文</span>';
+  }
+
+  function searchReasonHtml(rec) {
+    const hit = responseHintFor(rec);
+    if (!hit) return "";
+    if (hit.path) return '<div class="reason">命中响应字段 ' + esc(hit.path) + "</div>";
+    return '<div class="reason">命中响应正文</div>';
+  }
+
+  function endpointKey(rec) {
+    if (!rec) return "";
+    return (rec.method || "GET").toUpperCase() + " " + normalizeEndpoint(rec.url || "");
+  }
+
+  function splitEndpointKey(key) {
+    const text = String(key || "");
+    const space = text.indexOf(" ");
+    const method = space === -1 ? text : text.slice(0, space);
+    const endpoint = space === -1 ? "" : text.slice(space + 1);
+    let path = endpoint;
+    try { path = new URL(endpoint).pathname || endpoint; } catch (_) {}
+    return { method: method || "GET", path: path || endpoint, endpoint: endpoint };
+  }
+
+  function isHiddenRecord(rec) {
+    const key = endpointKey(rec);
+    return !!key && state.hiddenEndpoints.indexOf(key) !== -1;
+  }
+
+  function normalizeHiddenList(list) {
+    if (!Array.isArray(list)) return [];
+    const out = [];
+    const seen = new Set();
+    for (let i = 0; i < list.length; i++) {
+      if (typeof list[i] !== "string" || !list[i] || seen.has(list[i])) continue;
+      seen.add(list[i]);
+      out.push(list[i]);
+    }
+    return out;
+  }
+
+  function sameHidden(list) {
+    if (list.length !== state.hiddenEndpoints.length) return false;
+    for (let i = 0; i < list.length; i++) if (list[i] !== state.hiddenEndpoints[i]) return false;
+    return true;
+  }
+
+  function persistHidden() {
+    hiddenWriteSeq++;
+    try {
+      chrome.storage.local.set({ hiddenEndpoints: state.hiddenEndpoints.slice() }, function () {
+        void chrome.runtime.lastError;
+      });
+    } catch (_) {}
+  }
+
+  function forgetHiddenRecords() {
+    const hidden = new Set(state.hiddenEndpoints);
+    const dropped = [];
+    const kept = [];
+    for (let i = 0; i < state.records.length; i++) {
+      const rec = state.records[i];
+      if (hidden.has(endpointKey(rec))) dropped.push(rec.id);
+      else kept.push(rec);
+    }
+    if (!dropped.length) return false;
+    state.records = kept;
+    if (state.selectedId && dropped.indexOf(state.selectedId) !== -1) state.selectedId = null;
+    try {
+      chrome.runtime.sendMessage({ type: "drop-records", ids: dropped }, function () {
+        void chrome.runtime.lastError;
+      });
+    } catch (_) {}
+    try {
+      rematchRecords();
+      renderOverlays();
+      refreshFieldDisplay();
+    } catch (_) {}
+    return true;
+  }
+
+  function applyHiddenList(list) {
+    const next = normalizeHiddenList(list);
+    if (sameHidden(next)) return;
+    state.hiddenEndpoints = next;
+    if (!next.length) state.hiddenOpen = false;
+    forgetHiddenRecords();
+    if (isTop && state.panelOpen) renderPanel(false);
+    updateDebug();
+  }
+
+  function hideEndpoint(rec) {
+    const key = endpointKey(rec);
+    if (!key || state.hiddenEndpoints.indexOf(key) !== -1) return;
+    state.hiddenEndpoints.push(key);
+    state.hiddenOpen = false;
+    persistHidden();
+    forgetHiddenRecords();
+    if (isTop && state.panelOpen) renderPanel(false);
+    const part = splitEndpointKey(key);
+    toast("已隐藏 " + part.method + " " + part.path);
+    updateDebug();
+  }
+
+  function restoreEndpoint(key) {
+    const idx = state.hiddenEndpoints.indexOf(key);
+    if (idx < 0) return;
+    state.hiddenEndpoints.splice(idx, 1);
+    if (!state.hiddenEndpoints.length) state.hiddenOpen = false;
+    persistHidden();
+    if (isTop && state.panelOpen) renderPanel(false);
+    toast("已恢复，之后的请求会重新出现");
+    updateDebug();
+  }
+
+  function hiddenPopHtml() {
+    const rows = state.hiddenEndpoints.map(function (key) {
+      const part = splitEndpointKey(key);
+      return '<div class="hide-row">' +
+        '<span class="chip ' + esc(part.method.toLowerCase()) + '">' + esc(part.method) + "</span>" +
+        '<span class="ep" title="' + esc(part.endpoint) + '">' + esc(part.path) + "</span>" +
+        '<button type="button" class="hide-restore" data-act="restore-endpoint" data-key="' + esc(key) + '">恢复</button>' +
+        "</div>";
+    }).join("");
+    return "<h3>已隐藏的接口</h3>" + rows +
+      '<p class="hide-note">隐藏后不再进入列表，也不占用每页 500 条。恢复后只显示之后的新请求。</p>';
+  }
+
+  function syncHiddenControl(panel) {
+    const wrap = panel.querySelector("[data-role=hidden-wrap]");
+    if (!wrap) return;
+    const count = state.hiddenEndpoints.length;
+    wrap.hidden = count === 0;
+    if (!count) state.hiddenOpen = false;
+    const chip = wrap.querySelector("[data-act=toggle-hidden]");
+    if (chip) {
+      chip.textContent = "已隐藏 " + count;
+      chip.setAttribute("aria-expanded", state.hiddenOpen ? "true" : "false");
+    }
+    const pop = wrap.querySelector("[data-role=hidden-pop]");
+    if (!pop) return;
+    pop.hidden = !state.hiddenOpen || !count;
+    if (!pop.hidden) pop.innerHTML = hiddenPopHtml();
+  }
+
+  function loadHiddenEndpoints() {
+    try {
+      const seq = hiddenWriteSeq;
+      chrome.storage.local.get("hiddenEndpoints", function (data) {
+        void chrome.runtime.lastError;
+        if (seq !== hiddenWriteSeq) return;
+        applyHiddenList(data && data.hiddenEndpoints);
+      });
+      chrome.storage.onChanged.addListener(function (changes, area) {
+        if (area !== "local" || !changes.hiddenEndpoints) return;
+        applyHiddenList(changes.hiddenEndpoints.newValue);
+      });
+    } catch (_) {}
+  }
+
   function filteredRecords() {
-    const q = (state.filters.q || "").trim().toLowerCase();
+    const q = queryText();
     const method = state.filters.method;
     const status = state.filters.status;
     return state.records.filter(function (r) {
@@ -3318,8 +3596,8 @@ mark.hl.active { background: var(--accent); color: #fff; box-shadow: 0 0 0 1px r
       if (status === "fail" && sc !== "fail" && sc !== "s4" && sc !== "s5") return false;
       if (!passesDuration(r)) return false;
       if (!q) return true;
-      const blob = ((r.method || "") + " " + (r.url || "") + " " + (r.requestBody || "") + " " + (r.status || "")).toLowerCase();
-      return blob.indexOf(q) !== -1;
+      if (cheapSearchBlob(r).indexOf(q) !== -1) return true;
+      return !!responseSearchHit(r, q);
     }).slice().reverse();
   }
 
@@ -3366,7 +3644,11 @@ mark.hl.active { background: var(--accent); color: #fff; box-shadow: 0 0 0 1px r
     if (info.isEmpty) return '<div class="empty">（空）</div>';
     const model = info.isJson ? viewApi.buildJsonLines(info.parsed) : viewApi.buildPlainLines(info.rawText);
     const enableFold = info.isJson && model.foldCount > 0;
-    const rendered = viewApi.renderLinesHtml(model, { showLineNumbers: false, enableFold: enableFold });
+    const rendered = viewApi.renderLinesHtml(model, {
+      showLineNumbers: false,
+      enableFold: enableFold,
+      query: (state.filters.q || "").trim()
+    });
     return '<div class="pre res-code" data-response-body="1">' +
       '<div class="code-lines wrap' + (enableFold ? " has-fold" : "") + '">' + rendered.html + "</div>" +
       (rec.responseBodyTruncated ? '<div class="meta">…已截断（超过 200KB）</div>' : "") +
@@ -3555,6 +3837,7 @@ mark.hl.active { background: var(--accent); color: #fff; box-shadow: 0 0 0 1px r
             "<span>" + esc(byteSize(responseBytes(rec))) + "</span>" +
           "</div>" +
           '<div class="reason">' + esc(reasonText(rec.id)) + " · 来源 " + esc(rec.initiator || "") + "</div>" +
+          searchReasonHtml(rec) +
           (rec.error ? '<div class="reason" style="color:#ff7a45">错误：' + esc(rec.error) + "</div>" : "") +
           fieldDetailSection(rec.id) +
           '<div class="sec-block" data-section-block="response-headers">' +
@@ -3755,7 +4038,7 @@ mark.hl.active { background: var(--accent); color: #fff; box-shadow: 0 0 0 1px r
         tipBtn("close", "关闭面板", icons.close) +
       "</div>" +
       '<div class="toolbar">' +
-        '<input type="search" placeholder="搜索 URL、方法或正文" data-role="search" />' +
+        '<input type="search" placeholder="搜索 URL、方法、请求或响应" data-role="search" />' +
         '<select data-role="method" title="按方法筛选"><option value="">方法</option><option>GET</option><option>POST</option><option>PUT</option><option>PATCH</option><option>DELETE</option></select>' +
         '<select data-role="status" title="按状态筛选"><option value="">状态</option><option value="2xx">2xx</option><option value="3xx">3xx</option><option value="4xx">4xx</option><option value="5xx">5xx</option><option value="fail">失败</option></select>' +
       "</div>" +
@@ -3772,6 +4055,10 @@ mark.hl.active { background: var(--accent); color: #fff; box-shadow: 0 0 0 1px r
       "</div>" +
       '<div class="toolrow">' +
         '<div class="tabs"><button type="button" data-view="list" class="on">列表</button><button type="button" data-view="stats">统计</button></div>' +
+        '<div class="hidden-wrap" data-role="hidden-wrap" hidden>' +
+          '<button type="button" class="hidden-chip" data-act="toggle-hidden" aria-expanded="false" aria-label="已隐藏的接口">已隐藏 0</button>' +
+          '<div class="hide-pop" data-role="hidden-pop" hidden></div>' +
+        "</div>" +
         '<div class="actions">' +
           '<div class="field-mode" data-role="annotate-mode" data-value="off">' +
             '<button type="button" class="field-mode-trigger" aria-haspopup="listbox" aria-expanded="false" aria-controls="locus-annotate-menu" aria-label="区域标注，当前关闭">' +
@@ -4085,8 +4372,17 @@ mark.hl.active { background: var(--accent); color: #fff; box-shadow: 0 0 0 1px r
     panel.addEventListener("input", function (e) {
       const t = e.target;
       if (t.dataset.role === "search") {
-        state.filters.q = t.value;
-        renderPanel(false);
+        const value = t.value;
+        clearTimeout(searchTimer);
+        if (!String(value || "").trim()) {
+          state.filters.q = "";
+          renderPanel(false);
+          return;
+        }
+        searchTimer = setTimeout(function () {
+          state.filters.q = value;
+          renderPanel(false);
+        }, 200);
       } else if (t.dataset.role === "duration") {
         setMinDuration(t.value === "" ? 0 : t.value);
       }
@@ -4138,7 +4434,23 @@ mark.hl.active { background: var(--accent); color: #fff; box-shadow: 0 0 0 1px r
       if (annotateRoot.querySelector(".field-mode-menu") && !annotateRoot.querySelector(".field-mode-menu").hidden && path.indexOf(annotateRoot) === -1) {
         setAnnotateMenuOpen(false);
       }
+      const hiddenWrap = panel.querySelector("[data-role=hidden-wrap]");
+      if (hiddenWrap && state.hiddenOpen && path.indexOf(hiddenWrap) === -1) {
+        state.hiddenOpen = false;
+        const pop = hiddenWrap.querySelector("[data-role=hidden-pop]");
+        const chip = hiddenWrap.querySelector("[data-act=toggle-hidden]");
+        if (pop) pop.hidden = true;
+        if (chip) chip.setAttribute("aria-expanded", "false");
+      }
     }, true);
+    panel.addEventListener("keydown", function (e) {
+      if (e.key !== "Escape" || !state.hiddenOpen) return;
+      state.hiddenOpen = false;
+      const pop = panel.querySelector("[data-role=hidden-pop]");
+      const chip = panel.querySelector("[data-act=toggle-hidden]");
+      if (pop) pop.hidden = true;
+      if (chip) chip.setAttribute("aria-expanded", "false");
+    });
 
     panel.addEventListener("click", function (e) {
       const annotateOpt = e.target.closest("[data-role=annotate-option]");
@@ -4248,6 +4560,21 @@ mark.hl.active { background: var(--accent); color: #fff; box-shadow: 0 0 0 1px r
         }
         if (act === "export") { exportAll(); return; }
         if (act === "clear") { clearAll(); return; }
+        if (act === "hide-endpoint") {
+          const id = btn.getAttribute("data-id");
+          const rec = state.records.find(function (r) { return r.id === id; }) || null;
+          if (rec) hideEndpoint(rec);
+          return;
+        }
+        if (act === "restore-endpoint") {
+          restoreEndpoint(btn.getAttribute("data-key") || "");
+          return;
+        }
+        if (act === "toggle-hidden") {
+          state.hiddenOpen = !state.hiddenOpen;
+          renderPanel(false);
+          return;
+        }
       }
       if (row && row.dataset.id) {
         selectRequest(row.dataset.id, true);
@@ -4713,8 +5040,11 @@ mark.hl.active { background: var(--accent); color: #fff; box-shadow: 0 0 0 1px r
     const recs = filteredRecords();
     const counts = shadow().querySelector("[data-role=counts]");
     const mapped = state.records.filter(function (r) { return liveContainers(r.id).length > 0; }).length;
-    if (minDurationMs() > 0) counts.textContent = "显示 " + recs.length + " / " + state.records.length;
+    const query = (state.filters.q || "").trim();
+    if (query) counts.textContent = recs.length + " 条匹配 · 共 " + state.records.length + " 条";
+    else if (minDurationMs() > 0) counts.textContent = "显示 " + recs.length + " / " + state.records.length;
     else counts.textContent = state.records.length + " 条请求 · " + mapped + " 个已标注区域";
+    syncHiddenControl(panel);
 
     const listEl = shadow().querySelector("[data-role=list]");
     const statsEl = shadow().querySelector("[data-role=stats]");
@@ -4746,18 +5076,26 @@ mark.hl.active { background: var(--accent); color: #fff; box-shadow: 0 0 0 1px r
 
     if (!showStats) {
       if (!recs.length) {
-        listEl.innerHTML = state.records.length
-          ? '<div class="empty"><strong>没有超过该耗时的请求</strong><p>把最小耗时调低，或选「不限」。</p></div>'
-          : '<div class="empty"><strong>还没有请求</strong><p>与页面交互后，fetch 和 XHR 会列在这里。</p></div>';
+        listEl.innerHTML = !state.records.length
+          ? '<div class="empty"><strong>还没有请求</strong><p>与页面交互后，fetch 和 XHR 会列在这里。</p></div>'
+          : query
+            ? '<div class="empty"><strong>没有匹配的请求</strong><p>换个关键词，或清空搜索。</p></div>'
+            : '<div class="empty"><strong>没有超过该耗时的请求</strong><p>把最小耗时调低，或选「不限」。</p></div>';
       } else {
         listEl.innerHTML = recs.map(function (r) {
           const sc = statusClass(r.status, r.error);
           const on = r.id === state.selectedId ? " on" : "";
           return '<div class="row' + on + '" data-id="' + esc(r.id) + '" style="--c:' + colorFor(r.id) + '">' +
             '<span class="method chip ' + esc((r.method || "").toLowerCase()) + '">' + esc(r.method) + "</span>" +
-            '<span class="url" title="' + esc(r.url) + '">' + esc(listPath(r)) + "</span>" +
-            '<span class="st ' + sc + '">' + esc(r.error && !r.status ? "ERR" : String(r.status)) + "</span>" +
-            '<span class="dur" data-ms="' + esc(String(Number(r.duration) || 0)) + '">' + esc(LocusDuration.format(r.duration)) + "</span></div>";
+            '<span class="url-cell">' +
+              '<span class="url" title="' + esc(r.url) + '">' + esc(listPath(r)) + "</span>" +
+              searchSubHtml(r) +
+              '<span class="meta">' +
+                '<span class="st ' + sc + '">' + esc(r.error && !r.status ? "ERR" : String(r.status)) + "</span>" +
+                '<span class="dur" data-ms="' + esc(String(Number(r.duration) || 0)) + '">' + esc(LocusDuration.format(r.duration)) + "</span>" +
+              "</span>" +
+              '<button type="button" class="row-hide" data-act="hide-endpoint" data-id="' + esc(r.id) + '" aria-label="不再显示此接口">不再显示</button>' +
+            "</span></div>";
         }).join("");
       }
       const selected = state.selectedId
@@ -5477,6 +5815,7 @@ mark.hl.active { background: var(--accent); color: #fff; box-shadow: 0 0 0 1px r
     LocusFieldMode.observe(setFieldMode);
     loadUrlRules();
     loadMinDuration();
+    loadHiddenEndpoints();
     loadLayout();
     updateDebug();
   }
