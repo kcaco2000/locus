@@ -1,43 +1,68 @@
 /**
- * Locus service worker: per-tab record store, badge, and toolbar-icon relay.
+ * Locus service worker: per-tab counts, badge, and toolbar-icon relay.
+ * Full request and response bodies stay in the content script.
  */
-const MAX_RECORDS = 500;
-const tabRecords = new Map();
-const tabUi = new Map();
+importScripts("src/debug-log.js", "src/tab-state.js");
 
-function getUi(tabId) {
-  if (!tabUi.has(tabId)) {
-    tabUi.set(tabId, { annotateOn: false, panelOpen: false });
+const PERSIST_DELAY = 150;
+const store = LocusTabState.createStore();
+let hydratedPromise = null;
+let writeTimer = null;
+let writeChain = Promise.resolve();
+
+try { LocusDebug.observeStorage(); } catch (_) {}
+
+function reportDebug(scope, err) {
+  try { LocusDebug.error(scope, err); } catch (_) {}
+}
+
+function ensureHydrated() {
+  if (!hydratedPromise) {
+    hydratedPromise = chrome.storage.session.get(LocusTabState.STORAGE_KEY).then((data) => {
+      store.hydrate(data && data[LocusTabState.STORAGE_KEY]);
+      refreshBadges();
+    }).catch((err) => {
+      reportDebug("session-read", err);
+    });
   }
-  return tabUi.get(tabId);
+  return hydratedPromise;
 }
 
-function listFor(tabId) {
-  if (!tabRecords.has(tabId)) tabRecords.set(tabId, []);
-  return tabRecords.get(tabId);
-}
-
-function compact(record) {
-  const copy = Object.assign({}, record);
-  return copy;
-}
-
-function pushRecord(tabId, record) {
-  const list = listFor(tabId);
-  list.push(compact(record));
-  if (list.length > MAX_RECORDS) {
-    list.splice(0, list.length - MAX_RECORDS);
+function persistNow() {
+  if (writeTimer) {
+    clearTimeout(writeTimer);
+    writeTimer = null;
   }
-  updateBadge(tabId);
+  const snap = store.snapshot();
+  const key = LocusTabState.STORAGE_KEY;
+  writeChain = writeChain.then(() => chrome.storage.session.set({ [key]: snap })).catch((err) => {
+    reportDebug("session-write", err);
+  });
+  return writeChain;
+}
+
+function schedulePersist() {
+  if (writeTimer) return;
+  writeTimer = setTimeout(() => {
+    writeTimer = null;
+    persistNow();
+  }, PERSIST_DELAY);
 }
 
 function updateBadge(tabId) {
-  const list = tabRecords.get(tabId);
-  const n = list ? list.length : 0;
+  const id = Number(tabId);
+  if (!Number.isInteger(id) || id < 0) return;
+  const n = store.count(id);
   const text = n === 0 ? "" : n > 99 ? "99+" : String(n);
-  chrome.action.setBadgeText({ tabId, text }).catch(() => {});
-  chrome.action.setBadgeBackgroundColor({ tabId, color: "#e85d04" }).catch(() => {});
-  chrome.action.setBadgeTextColor?.({ tabId, color: "#ffffff" });
+  try {
+    chrome.action.setBadgeText({ tabId: id, text }).catch(() => {});
+    chrome.action.setBadgeBackgroundColor({ tabId: id, color: "#e85d04" }).catch(() => {});
+    chrome.action.setBadgeTextColor?.({ tabId: id, color: "#ffffff" });
+  } catch (_) {}
+}
+
+function refreshBadges() {
+  store.tabIds().forEach((id) => updateBadge(id));
 }
 
 function sendToTab(tabId, message, frameId) {
@@ -66,103 +91,155 @@ function handleActionClick(tab) {
 }
 self.handleActionClick = handleActionClick;
 
+function onTabActivated(tabId) {
+  return ensureHydrated().then(() => {
+    if (store.has(tabId)) {
+      updateBadge(tabId);
+      return null;
+    }
+    return sendToTab(tabId, { type: "command", cmd: "get-summary" }, 0).then((res) => {
+      if (res && Array.isArray(res.ids)) {
+        store.applySummary(tabId, res);
+        persistNow();
+      }
+      updateBadge(tabId);
+    });
+  }).catch((err) => {
+    reportDebug("activate", err);
+  });
+}
+
+function handleMessage(message, sender) {
+  const type = message && message.type;
+  const tabId = sender.tab && sender.tab.id;
+
+  if (type === "capture" && tabId != null) {
+    const id = LocusTabState.captureId(message);
+    if (id) store.capture(tabId, id);
+    updateBadge(tabId);
+    schedulePersist();
+    return { ok: true };
+  }
+
+  if (type === "drop-records" && tabId != null) {
+    const ids = Array.isArray(message.ids) ? message.ids : [];
+    if (ids.length && store.drop(tabId, ids)) {
+      updateBadge(tabId);
+      schedulePersist();
+    }
+    return { ok: true };
+  }
+
+  if (type === "clear-records" && tabId != null) {
+    store.clearRecords(tabId);
+    updateBadge(tabId);
+    persistNow();
+    return { ok: true };
+  }
+
+  if (type === "tab-reset" && tabId != null) {
+    const changed = store.resetTab(tabId);
+    updateBadge(tabId);
+    if (changed) persistNow();
+    return { ok: true };
+  }
+
+  if (type === "ui-state" && tabId != null) {
+    const ui = store.setUi(tabId, message.patch);
+    schedulePersist();
+    return ui;
+  }
+
+  return { ok: false };
+}
+
 chrome.action.onClicked.addListener(handleActionClick);
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   try {
     const type = message && message.type;
-    const tabId = sender.tab && sender.tab.id;
-
     if (type === "open-options") {
       chrome.runtime.openOptionsPage();
       sendResponse({ ok: true });
       return false;
     }
-
     if (type === "reload-extension") {
+      sendResponse({ ok: true });
       chrome.runtime.reload();
-      sendResponse({ ok: true });
       return false;
-    }
-
-    if (type === "capture" && tabId != null) {
-      pushRecord(tabId, message.record);
-      sendResponse({ ok: true });
-      return false;
-    }
-
-    if (type === "drop-records" && tabId != null) {
-      const ids = new Set(Array.isArray(message.ids) ? message.ids : []);
-      if (ids.size) {
-        const list = listFor(tabId).filter((record) => !ids.has(record.id));
-        tabRecords.set(tabId, list);
-        updateBadge(tabId);
-      }
-      sendResponse({ ok: true });
-      return false;
-    }
-
-    if (type === "ui-state" && tabId != null) {
-      const ui = getUi(tabId);
-      if (message.patch) Object.assign(ui, message.patch);
-      sendResponse(ui);
-      return false;
-    }
-
-    if (type === "get-tab-state") {
-      const id = message.tabId;
-      if (id == null) {
-        sendResponse({ records: [], ui: { annotateOn: false, panelOpen: false } });
-        return false;
-      }
-      sendResponse({
-        records: listFor(id),
-        ui: getUi(id)
-      });
-      return false;
-    }
-
-    if (type === "popup-command") {
-      const id = message.tabId;
-      if (id == null) {
-        sendResponse({ ok: false });
-        return false;
-      }
-      if (message.cmd === "clear") {
-        tabRecords.set(id, []);
-        updateBadge(id);
-      }
-      sendToTab(id, { type: "command", cmd: message.cmd, payload: message.payload }, 0)
-        .then((res) => sendResponse(res || { ok: true }));
-      return true;
-    }
-
-    if (type === "query-content") {
-      const id = message.tabId;
-      if (id == null) {
-        sendResponse(null);
-        return false;
-      }
-      sendToTab(id, { type: "command", cmd: "get-state" }, 0).then((res) => {
-        sendResponse(res);
-      });
-      return true;
     }
   } catch (err) {
+    reportDebug("message", err);
     try { sendResponse({ ok: false, error: String(err) }); } catch (_) {}
+    return false;
   }
-  return false;
+
+  let settled = false;
+  const reply = (payload) => {
+    if (settled) return;
+    settled = true;
+    try { sendResponse(payload); } catch (_) {}
+  };
+  ensureHydrated().then(() => {
+    try {
+      reply(handleMessage(message, sender));
+    } catch (err) {
+      reportDebug("message", err);
+      reply({ ok: false, error: String(err) });
+    }
+  }).catch((err) => {
+    reportDebug("message", err);
+    reply({ ok: false, error: String(err) });
+  });
+  return true;
 });
 
 chrome.tabs.onRemoved.addListener((tabId) => {
-  tabRecords.delete(tabId);
-  tabUi.delete(tabId);
+  ensureHydrated().then(() => {
+    if (!store.has(tabId)) return;
+    store.remove(tabId);
+    persistNow();
+  }).catch((err) => reportDebug("tab-removed", err));
 });
 
 chrome.tabs.onActivated.addListener((info) => {
-  updateBadge(info.tabId);
+  onTabActivated(info.tabId);
 });
 
 chrome.runtime.onInstalled.addListener(() => {
-  chrome.action.setBadgeBackgroundColor({ color: "#e85d04" });
+  chrome.action.setBadgeBackgroundColor({ color: "#e85d04" }).catch(() => {});
 });
+
+self.__locusTest = {
+  flush() {
+    return ensureHydrated().then(() => persistNow());
+  },
+  snapshot() {
+    return store.snapshot();
+  },
+  sessionText() {
+    return ensureHydrated().then(() => persistNow()).then(() => {
+      return chrome.storage.session.get(null).then((data) => JSON.stringify(data));
+    });
+  },
+  simulateRestart() {
+    return ensureHydrated().then(() => persistNow()).then(() => {
+      store.clearMemory();
+      return chrome.storage.session.get(LocusTabState.STORAGE_KEY);
+    }).then((data) => {
+      store.hydrate(data && data[LocusTabState.STORAGE_KEY]);
+      refreshBadges();
+      return store.snapshot();
+    });
+  },
+  forget(tabId) {
+    return ensureHydrated().then(() => {
+      store.remove(tabId);
+      updateBadge(tabId);
+      return persistNow();
+    });
+  },
+  activate(tabId) {
+    return onTabActivated(tabId);
+  }
+};
