@@ -24,6 +24,16 @@
     return "locus-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 10);
   }
 
+  // Streams and binary payloads are never useful as text; skip them so the
+  // cloned response is not buffered in full just to be truncated.
+  function skipBodyRead(contentType) {
+    const t = String(contentType || "").toLowerCase();
+    if (!t) return false;
+    return t.indexOf("text/event-stream") !== -1 ||
+      /^(image|video|audio|font)\//.test(t) ||
+      /application\/(octet-stream|zip|gzip|pdf|x-protobuf|wasm)/.test(t);
+  }
+
   function truncate(text) {
     if (text == null) return { body: null, truncated: false };
     const str = typeof text === "string" ? text : String(text);
@@ -244,8 +254,10 @@
       return promise.then(
         function (response) {
           let clone = null;
+          let skipRead = false;
           try {
-            clone = response.clone();
+            skipRead = skipBodyRead(response.headers && response.headers.get("content-type"));
+            if (!skipRead) clone = response.clone();
           } catch (_) {}
           const duration = Math.round((performance.now() - t0) * 10) / 10;
           const completedAt = Date.now();
@@ -276,7 +288,7 @@
               status: status,
               statusText: statusText,
               responseHeaders: responseHeaders,
-              responseBody: responseBody,
+              responseBody: skipRead ? "[binary or stream response]" : responseBody,
               duration: duration,
               completedAt: completedAt,
               error: null
