@@ -135,11 +135,13 @@ function fieldWeight(value, kind) {
 
 function extractFields(body, contentType) {
     const fields = [];
-    if (!body || typeof body !== "string") return fields;
-    const ct = (contentType || "").toLowerCase();
+    if (body == null || body === "") return fields;
     let data = body;
-    if (ct.indexOf("json") !== -1 || /^\s*[{[]/.test(body)) {
-      try { data = JSON.parse(body); } catch (_) { data = body; }
+    if (typeof body === "string") {
+      const ct = (contentType || "").toLowerCase();
+      if (ct.indexOf("json") !== -1 || /^\s*[{[]/.test(body)) {
+        try { data = JSON.parse(body); } catch (_) { data = body; }
+      }
     }
     const seen = new Set();
     function push(path, value) {
@@ -200,11 +202,13 @@ function extractFields(body, contentType) {
 
 function ensureFields(rec) {
     if (!rec) return [];
-    if (!rec._fields || rec._fieldsBody !== rec.responseBody) {
-      rec._fields = extractFields(rec.responseBody || "", contentTypeOf(rec));
-      rec._fieldsBody = rec.responseBody;
+    const cache = __locusCtx.getRecordCache(rec);
+    if (!cache) return [];
+    if (!cache.fields) {
+      const parsed = __locusCtx.parsedRecordJson(rec);
+      cache.fields = extractFields(parsed != null ? parsed : (rec.responseBody || ""), contentTypeOf(rec));
     }
-    return rec._fields;
+    return cache.fields;
   }
 
 function numericString(value, path) {
@@ -503,11 +507,7 @@ function setFieldHits(recordId, hits) {
   }
 
 function contentTypeOf(rec) {
-    const h = rec.responseHeaders || {};
-    for (const k in h) {
-      if (k.toLowerCase() === "content-type") return h[k] || "";
-    }
-    return "";
+    return __locusCtx.headerValue(rec && rec.responseHeaders, "content-type");
   }
 
 function hasBoundary(text, value, idx) {
@@ -588,80 +588,6 @@ function walkUpToBlock(el) {
     return candidate;
   }
 
-function lca(a, b) {
-    const parents = new Set();
-    let n = a;
-    let guard = 0;
-    while (n && guard++ < 40) {
-      parents.add(n);
-      n = n.parentElement;
-    }
-    n = b;
-    guard = 0;
-    while (n && guard++ < 40) {
-      if (parents.has(n)) return n;
-      n = n.parentElement;
-    }
-    return null;
-  }
-
-function nearestCommonContainers(elements) {
-    const uniq = [];
-    const seen = new Set();
-    for (let i = 0; i < elements.length; i++) {
-      const el = elements[i];
-      if (!el || !el.isConnected || seen.has(el)) continue;
-      seen.add(el);
-      uniq.push(el);
-    }
-    if (!uniq.length) return [];
-    if (uniq.length === 1) {
-      const block = walkUpToBlock(uniq[0]);
-      return [isTooLarge(block) ? uniq[0] : block];
-    }
-
-    let common = uniq[0];
-    for (let i = 1; i < uniq.length; i++) {
-      common = lca(common, uniq[i]);
-      if (!common || common === document.body || common === document.documentElement) break;
-    }
-
-    if (common && !isTooLarge(common) && common !== document.body && common !== document.documentElement) {
-      return [common];
-    }
-
-    const blocks = [];
-    const blockSet = new Set();
-    for (let i = 0; i < uniq.length; i++) {
-      const b = walkUpToBlock(uniq[i]);
-      const use = b && !isTooLarge(b) ? b : uniq[i];
-      if (!blockSet.has(use)) {
-        blockSet.add(use);
-        blocks.push(use);
-      }
-    }
-
-    const byParent = new Map();
-    for (let i = 0; i < blocks.length; i++) {
-      const p = blocks[i].parentElement;
-      if (!p || isTooLarge(p)) continue;
-      if (!byParent.has(p)) byParent.set(p, []);
-      byParent.get(p).push(blocks[i]);
-    }
-    const merged = [];
-    const used = new Set();
-    byParent.forEach(function (kids, parent) {
-      if (kids.length >= 2 && kids.length >= Math.ceil(blocks.length * 0.5) && !isTooLarge(parent)) {
-        merged.push(parent);
-        kids.forEach(function (k) { used.add(k); });
-      }
-    });
-    for (let i = 0; i < blocks.length; i++) {
-      if (!used.has(blocks[i])) merged.push(blocks[i]);
-    }
-    return merged.length ? merged : blocks;
-  }
-
 function getMapping(id) {
     if (!state.mappings.has(id)) {
       state.mappings.set(id, { containers: [], reason: "", confidence: 0, values: [] });
@@ -730,7 +656,7 @@ function addTimingMapping(record, el) {
     const m = getMapping(record.id);
     if (m.containers.some(function (c) { return c.reason === "data"; })) return;
     if (elementAlreadyDataMatched(el, record.id)) return;
-    const fields = record._fields || [];
+    const fields = ensureFields(record);
     const owners = getOwnerMap();
     let blob = "";
     try { blob = (el.innerText || "").slice(0, 600); } catch (_) { blob = ""; }
@@ -961,9 +887,10 @@ function rematchRecords(fieldsOnly = false, dirtyRoots = null) {
     for (const key of fieldMatchCache.keys()) {
       if (!scan.hits.has(key)) fieldMatchCache.delete(key);
     }
-    __locusCtx.reconcileTables();
+    __locusCtx.reconcileTables(fieldsOnly);
     reconcileRequestRegions();
     if (fieldsOnly) state.mappings = previous;
+    __locusCtx.rebuildFieldHitIndex();
     rematchStats.count++;
     if (usedIncremental) rematchStats.incrementalCount++;
     else rematchStats.fullCount++;
@@ -1211,8 +1138,6 @@ function startObserver() {
   __locusCtx.textHasValue = textHasValue;
   __locusCtx.isTooLarge = isTooLarge;
   __locusCtx.walkUpToBlock = walkUpToBlock;
-  __locusCtx.lca = lca;
-  __locusCtx.nearestCommonContainers = nearestCommonContainers;
   __locusCtx.getMapping = getMapping;
   __locusCtx.overlaps = overlaps;
   __locusCtx.elementAlreadyDataMatched = elementAlreadyDataMatched;

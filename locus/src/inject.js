@@ -190,6 +190,59 @@
     meta._bodyPromise = captureBody(body, contentType);
   }
 
+  function mergeHeader(target, name, value, append) {
+    const key = String(name);
+    const val = String(value);
+    const lower = key.toLowerCase();
+    const existingKeys = Object.keys(target);
+    for (let i = 0; i < existingKeys.length; i++) {
+      if (existingKeys[i].toLowerCase() === lower) {
+        const oldKey = existingKeys[i];
+        if (append) {
+          target[oldKey] = target[oldKey] ? target[oldKey] + ", " + val : val;
+        } else {
+          if (oldKey !== key) delete target[oldKey];
+          target[key] = val;
+        }
+        return;
+      }
+    }
+    target[key] = val;
+  }
+
+  function readResponseLimited(clone) {
+    try {
+      if (clone && clone.body && typeof clone.body.getReader === "function" && typeof TextDecoder !== "undefined") {
+        const reader = clone.body.getReader();
+        const decoder = new TextDecoder();
+        const limit = MAX_BODY + 1;
+        let out = "";
+        const pump = function () {
+          return reader.read().then(function (chunk) {
+            if (!chunk || chunk.done) {
+              out += decoder.decode();
+              return out;
+            }
+            if (chunk.value && chunk.value.byteLength) {
+              out += decoder.decode(chunk.value, { stream: true });
+            }
+            if (out.length >= limit) {
+              out = out.slice(0, limit);
+              try { reader.cancel().catch(function () {}); } catch (_) {}
+              return out;
+            }
+            return pump();
+          });
+        };
+        return pump().catch(function () { return out || null; });
+      }
+    } catch (_) {}
+    return clone.text().then(
+      function (t) { return t; },
+      function () { return null; }
+    );
+  }
+
   function parseFetchArgs(args) {
     const meta = { method: "GET", url: "", requestHeaders: {}, requestBody: null };
     try {
@@ -201,7 +254,9 @@
         meta.requestHeaders = headersToObject(input.headers);
         if (init.headers) {
           const extra = headersToObject(init.headers);
-          for (const k in extra) meta.requestHeaders[k] = extra[k];
+          for (const k in extra) {
+            if (Object.prototype.hasOwnProperty.call(extra, k)) mergeHeader(meta.requestHeaders, k, extra[k], false);
+          }
         }
         const ct = headerFrom(meta.requestHeaders, "content-type");
         if (init.body != null) {
@@ -209,7 +264,7 @@
         } else if (meta.method !== "GET" && meta.method !== "HEAD") {
           try {
             const cloned = input.clone();
-            meta._bodyPromise = cloned.text().then(
+            meta._bodyPromise = readResponseLimited(cloned).then(
               function (t) { return t ? { text: t, kind: inferKind(t, ct) } : null; },
               function () { return null; }
             );
@@ -327,10 +382,7 @@
           } catch (_) {}
 
           const bodyPromise = clone
-            ? clone.text().then(
-                function (t) { return t; },
-                function () { return null; }
-              )
+            ? readResponseLimited(clone)
             : Promise.resolve(null);
 
           const pending = meta._bodyPromise
@@ -394,6 +446,10 @@
 
   XMLHttpRequest.prototype.open = function (method, url) {
     try {
+      const prev = xhrMeta.get(this);
+      if (prev && prev._onDone) {
+        try { this.removeEventListener("loadend", prev._onDone); } catch (_) {}
+      }
       const resolved = (function () {
         try { return new URL(String(url), location.href).href; } catch (_) { return String(url == null ? "" : url); }
       })();
@@ -414,7 +470,7 @@
   XMLHttpRequest.prototype.setRequestHeader = function (name, value) {
     try {
       const meta = xhrMeta.get(this);
-      if (meta) meta.requestHeaders[String(name)] = String(value);
+      if (meta) mergeHeader(meta.requestHeaders, name, value, true);
     } catch (err) {
       reportError("xhr.setRequestHeader", err);
     }
@@ -426,63 +482,72 @@
     try {
       const meta = xhrMeta.get(xhr);
       if (meta) {
+        if (meta._onDone) {
+          try { xhr.removeEventListener("loadend", meta._onDone); } catch (_) {}
+          meta._onDone = null;
+        }
         meta._bodyPromise = captureBody(body, headerFrom(meta.requestHeaders, "content-type"));
         meta.startedAt = Date.now();
-        meta.t0 = performance.now();
+        meta._t0 = performance.now();
         const onDone = function () {
-          const ready = meta._bodyPromise || Promise.resolve(null);
-          ready.then(function (captured) {
+          meta._onDone = null;
+          const duration = round1(performance.now() - meta._t0);
+          const completedAt = Date.now();
+          let responseBody = null;
+          let error = null;
           try {
-            if (captured && captured.text != null) {
-              meta.requestBody = captured.text;
-              meta.requestBodyKind = captured.kind || "";
-            }
-            const duration = round1(performance.now() - meta.t0);
-            let responseBody = null;
-            let error = null;
-            try {
-              const rt = xhr.responseType;
-              if (!rt || rt === "" || rt === "text" || rt === "json" || rt === "document") {
-                if (rt === "json" && xhr.response != null && typeof xhr.response !== "string") {
-                  try { responseBody = JSON.stringify(xhr.response); } catch (_) { responseBody = xhr.responseText || null; }
-                } else {
-                  responseBody = xhr.responseText || null;
+            const rt = xhr.responseType;
+            if (!rt || rt === "" || rt === "text" || rt === "json" || rt === "document") {
+              if (rt === "json" && xhr.response != null && typeof xhr.response !== "string") {
+                try { responseBody = JSON.stringify(xhr.response); } catch (_) { responseBody = xhr.responseText || null; }
+              } else if (rt === "document") {
+                if (xhr.responseXML && typeof XMLSerializer !== "undefined") {
+                  try { responseBody = new XMLSerializer().serializeToString(xhr.responseXML); } catch (_) { responseBody = null; }
                 }
               } else {
-                responseBody = "[" + rt + " response]";
+                responseBody = xhr.responseText || null;
               }
-            } catch (_) {}
-            let status = 0;
-            let statusText = "";
-            try { status = xhr.status; statusText = xhr.statusText || ""; } catch (_) {}
-            let responseHeaders = {};
-            try {
-              const raw = xhr.getAllResponseHeaders();
-              if (raw) {
-                raw.trim().split(/[\r\n]+/).forEach(function (line) {
-                  const idx = line.indexOf(":");
-                  if (idx > 0) responseHeaders[line.slice(0, idx).trim()] = line.slice(idx + 1).trim();
-                });
-              }
-            } catch (_) {}
-            if (xhr.status === 0 && xhr.readyState === 4) {
-              error = "Network error or request aborted";
+            } else {
+              responseBody = "[" + rt + " response]";
             }
-            finishRecord(meta, {
-              status: status,
-              statusText: statusText,
-              responseHeaders: responseHeaders,
-              responseBody: responseBody,
-              duration: duration,
-              completedAt: Date.now(),
-              error: error
-            });
-          } catch (err) {
-            reportError("xhr.done", err);
+          } catch (_) {}
+          let status = 0;
+          let statusText = "";
+          try { status = xhr.status; statusText = xhr.statusText || ""; } catch (_) {}
+          let responseHeaders = {};
+          try {
+            const raw = xhr.getAllResponseHeaders();
+            if (raw) {
+              raw.trim().split(/[\r\n]+/).forEach(function (line) {
+                const idx = line.indexOf(":");
+                if (idx > 0) responseHeaders[line.slice(0, idx).trim()] = line.slice(idx + 1).trim();
+              });
+            }
+          } catch (_) {}
+          if (status === 0 && xhr.readyState === 4) {
+            error = "Network error or request aborted";
           }
+          const ready = meta._bodyPromise || Promise.resolve(null);
+          ready.then(function (captured) {
+            try {
+              finishRecord(meta, {
+                requestBody: captured && captured.text != null ? captured.text : null,
+                requestBodyKind: captured && captured.kind ? captured.kind : "",
+                status: status,
+                statusText: statusText,
+                responseHeaders: responseHeaders,
+                responseBody: responseBody,
+                duration: duration,
+                completedAt: completedAt,
+                error: error
+              });
+            } catch (err) {
+              reportError("xhr.done", err);
+            }
           }, function () {});
         };
-        xhr.addEventListener("loadend", onDone);
+        meta._onDone = onDone;
+        xhr.addEventListener("loadend", onDone, { once: true });
       }
     } catch (err) {
       reportError("xhr.send", err);

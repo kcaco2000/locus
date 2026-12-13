@@ -10,16 +10,33 @@ function installOverlay(__locusCtx) {
   const state = __locusCtx.state;
   const headerPads = __locusCtx.headerPads;
   const CSS = __locusCtx.CSS;
+  let lastTooltipId = null;
+  let hoverRaf = 0;
+  let lastHoverPoint = null;
+
 function ensureHost() {
     if (state.host && state.host.isConnected) return state.host;
     let host = document.querySelector(HOST_TAG);
     if (!host) host = document.createElement(HOST_TAG);
+    let created = false;
     if (!host.shadowRoot) {
+      created = true;
       const root = host.attachShadow({ mode: "open" });
       root.innerHTML =
         "<style>" + CSS + "</style>" +
         '<div class="overlays"></div>' +
         '<div class="field-columns" aria-hidden="true"></div>' +
+        '<div class="inspect-backdrop" hidden></div>' +
+        '<div class="inspect-layer" aria-hidden="true" hidden>' +
+          '<div class="inspect-region" hidden></div>' +
+          '<div class="inspect-box" hidden></div>' +
+        "</div>" +
+        '<div class="inspect-tip" hidden></div>' +
+        '<div class="inspect-banner" hidden role="status" aria-live="polite">' +
+          '<span class="inspect-dot" aria-hidden="true"></span>' +
+          '<span class="inspect-banner-text">检查元素：悬停预览接口与字段，点击定位</span>' +
+          '<button type="button" class="inspect-exit" data-act="exit-inspect">退出 (Esc)</button>' +
+        "</div>" +
         '<div class="tooltip" hidden></div>' +
         '<div class="panel" hidden></div>' +
         '<div class="res-modal-backdrop" hidden></div>' +
@@ -30,6 +47,13 @@ function ensureHost() {
     const parent = document.documentElement;
     if (parent && host.parentNode !== parent) parent.appendChild(host);
     state.host = host;
+    if (created) {
+      state.uiBound = false;
+      if (__locusCtx.modalState) __locusCtx.modalState.bound = false;
+      if (__locusCtx.resetInspectBannerBound) __locusCtx.resetInspectBannerBound();
+      if (__locusCtx.resetPanelDetailsCache) __locusCtx.resetPanelDetailsCache();
+      bindCtxElement(host.shadowRoot.querySelector(".ctx"));
+    }
     return host;
   }
 
@@ -138,34 +162,44 @@ function syncRegionObservers() {
   }
 
 function hideTooltip() {
+    lastTooltipId = null;
     const t = state.host && state.host.shadowRoot && state.host.shadowRoot.querySelector(".tooltip");
     if (t) t.hidden = true;
   }
 
 function showTooltip(id, x, y) {
-    const rec = state.records.find(function (r) { return r.id === id; });
+    const rec = __locusCtx.recordById(id);
     if (!rec) return;
-    const m = state.mappings.get(id);
-    const reason = m && m.reason === "data" ? "数据匹配" : m && m.reason === "timing" ? "时序关联" : "未匹配区域";
-    const conf = m && m.confidence ? Math.round(m.confidence * 100) + "%" : "—";
-    const paths = __locusCtx.fieldPathsFor(id);
     const el = shadow().querySelector(".tooltip");
-    el.innerHTML =
-      '<div class="row"><span class="chip ' + __locusCtx.esc((rec.method || "").toLowerCase()) + '">' + __locusCtx.esc(rec.method) +
-      '</span><span class="chip ' + __locusCtx.statusClass(rec.status, rec.error) + '">' +
-      __locusCtx.esc(rec.error && !rec.status ? "ERR" : String(rec.status)) + "</span>" +
-      "<span>" + __locusCtx.esc(String(rec.duration || 0)) + " ms</span></div>" +
-      '<div class="path">' + __locusCtx.esc(__locusCtx.urlPath(rec.url)) + "</div>" +
-      '<div class="meta">' + reason + " · 置信度 " + conf + (rec.initiator ? " · " + rec.initiator : "") + "</div>" +
-      (paths.length ? '<div class="meta">字段 ' + __locusCtx.esc(paths.join("、")) + "</div>" : "");
-    el.hidden = false;
+    if (lastTooltipId !== id || el.hidden) {
+      lastTooltipId = id;
+      const m = state.mappings.get(id);
+      const reason = m && m.reason === "data" ? "数据匹配" : m && m.reason === "timing" ? "时序关联" : "未匹配区域";
+      const conf = m && m.confidence ? Math.round(m.confidence * 100) + "%" : "—";
+      const paths = __locusCtx.fieldPathsFor(id);
+      el.innerHTML =
+        '<div class="row"><span class="chip ' + __locusCtx.esc((rec.method || "").toLowerCase()) + '">' + __locusCtx.esc(rec.method) +
+        '</span><span class="chip ' + __locusCtx.statusClass(rec.status, rec.error) + '">' +
+        __locusCtx.esc(rec.error && !rec.status ? "ERR" : String(rec.status)) + "</span>" +
+        "<span>" + __locusCtx.esc(__locusCtx.formatDuration(rec.duration)) + "</span></div>" +
+        '<div class="path">' + __locusCtx.esc(__locusCtx.urlPath(rec.url)) + "</div>" +
+        '<div class="meta">' + reason + " · 置信度 " + conf + (rec.initiator ? " · " + rec.initiator : "") + "</div>" +
+        (paths.length ? '<div class="meta">字段 ' + __locusCtx.esc(paths.join("、")) + "</div>" : "");
+      el.hidden = false;
+    }
     const left = Math.min(x + 12, window.innerWidth - 328);
     const top = Math.min(y + 12, window.innerHeight - 120);
     el.style.left = Math.max(8, left) + "px";
     el.style.top = Math.max(8, top) + "px";
   }
 
-function selectRequest(id, scroll) {
+function selectRequest(id, scroll, opts) {
+    const keepInspected = !!(opts && opts.keepInspected);
+    if (!keepInspected && state.inspectedField && state.inspectedField.recordId !== id) {
+      state.inspectedField = null;
+    } else if (!keepInspected && !(opts && opts.preserveSameField)) {
+      state.inspectedField = null;
+    }
     state.selectedId = id;
     state.view = "list";
     if (isTop) {
@@ -183,50 +217,36 @@ function selectRequest(id, scroll) {
   }
 
 function locusUiEvent(e) {
-    return ["panel", "res-modal-backdrop", "ctx", "tooltip", "hint", "field-card", "field-column-status", "resize"].some(function (name) {
+    return ["panel", "res-modal-backdrop", "ctx", "tooltip", "hint", "field-card", "field-column-status", "resize", "inspect-banner", "inspect-tip"].some(function (name) {
       return pathHasClass(e, name);
     });
   }
 
 function bindOverlayEvents() {
-    const sh = shadow();
-    const ov = sh.querySelector(".overlays");
-    if (ov._bound) return;
-    ov._bound = true;
-    document.addEventListener("pointermove", function (e) {
-      if (!state.annotateOn) return;
-      const hit = locusUiEvent(e) ? null : overlayHitAt(e.clientX, e.clientY);
+    if (bindOverlayEvents.docBound) return;
+    bindOverlayEvents.docBound = true;
+    function processHover() {
+      hoverRaf = 0;
+      if (!state.annotateOn || state.inspectOn || !lastHoverPoint) return;
+      const pt = lastHoverPoint;
+      const ov = state.host && state.host.shadowRoot && state.host.shadowRoot.querySelector(".overlays");
+      if (!ov) return;
+      const hit = pt.ui ? null : overlayHitAt(pt.x, pt.y);
       const boxes = ov.querySelectorAll(".box");
       for (let i = 0; i < boxes.length; i++) boxes[i].classList.toggle("hot", !!(hit && boxes[i] === hit.box));
       if (!hit || !hit.id || ((__locusCtx.activeFieldCard || __locusCtx.activeColumn) && !hit.badge)) {
         if (!hit) hideTooltip();
         return;
       }
-      showTooltip(hit.id, e.clientX, e.clientY);
-    }, true);
-    function claimLabelEvent(e) {
-      const label = __locusCtx.labelFromEvent(e);
-      if (!label) return null;
-      __locusCtx.holdLabelRedraw();
-      e.stopImmediatePropagation();
-      return label;
+      showTooltip(hit.id, pt.x, pt.y);
     }
-    for (const type of ["pointerdown", "mousedown", "pointerup", "mouseup"]) {
-      document.addEventListener(type, function (e) {
-        if (e.button !== 0) return;
-        const label = claimLabelEvent(e);
-        if (!label) return;
-        if ((type === "mousedown" || type === "pointerdown") && e.detail >= 2) e.preventDefault();
-      }, true);
-    }
-    document.addEventListener("click", function (e) {
-      if (e.button !== 0) return;
-      const label = claimLabelEvent(e);
-      if (!label) return;
-      __locusCtx.noteLabelClick(e, label);
-    }, true);
+    document.addEventListener("pointermove", function (e) {
+      if (!state.annotateOn || state.inspectOn) return;
+      lastHoverPoint = { x: e.clientX, y: e.clientY, ui: locusUiEvent(e) };
+      if (!hoverRaf) hoverRaf = requestAnimationFrame(processHover);
+    }, { capture: true, passive: true });
     document.addEventListener("mousedown", function (e) {
-      if (e.button !== 0 || e.detail < 2 || locusUiEvent(e) || __locusCtx.labelFromEvent(e)) return;
+      if (!state.annotateOn || e.button !== 0 || e.detail < 2 || locusUiEvent(e) || __locusCtx.labelFromEvent(e)) return;
       if (!overlayHitAt(e.clientX, e.clientY)) return;
       const el = e.target && e.target.nodeType === 1 ? e.target : e.target && e.target.parentElement;
       if (!el || !el.style) return;
@@ -235,16 +255,7 @@ function bindOverlayEvents() {
       requestAnimationFrame(function () { el.style.userSelect = previous; });
     }, true);
     document.addEventListener("dblclick", function (e) {
-      const fieldLabel = __locusCtx.labelFromEvent(e);
-      if (fieldLabel) {
-        e.preventDefault();
-        e.stopImmediatePropagation();
-        const selection = window.getSelection && window.getSelection();
-        if (selection && selection.removeAllRanges) selection.removeAllRanges();
-        __locusCtx.copyColumnLeaf(fieldLabel);
-        return;
-      }
-      if (e.button !== 0 || locusUiEvent(e)) return;
+      if (!state.annotateOn || e.button !== 0 || locusUiEvent(e)) return;
       const hit = overlayHitAt(e.clientX, e.clientY);
       if (!hit || !hit.id) return;
       e.preventDefault();
@@ -301,7 +312,7 @@ function isOurEvent(e) {
 function recordsByIds(ids) {
     const out = [];
     for (let i = 0; i < ids.length; i++) {
-      const rec = state.records.find(function (r) { return r.id === ids[i]; });
+      const rec = __locusCtx.recordById(ids[i]);
       if (rec) out.push(rec);
     }
     return out;
@@ -404,6 +415,7 @@ function openBoxMenu(box, x, y, e) {
   }
 
 function fieldFromPoint(x, y) {
+    if (!state.fieldHits.length) return null;
     try {
       const el = pageElementAt(x, y);
       return el ? __locusCtx.findFieldHit(el) : null;
@@ -474,7 +486,7 @@ function performContextCopy(act, id, fieldPath) {
       __locusCtx.copyText(text, copyActionMessage(act));
       return;
     }
-    const rec = state.records.find(function (r) { return r.id === id; });
+    const rec = __locusCtx.recordById(id);
     if (!rec) {
       toast("没有可复制的请求");
       return;
@@ -500,6 +512,7 @@ function sameGestureAsOpen(e) {
 
 function onContextMenu(e) {
     try {
+      if (state.inspectOn) return;
       if (pathHasClass(e, "field-card") || pathHasClass(e, "field-column-status")) {
         e.preventDefault();
         e.stopPropagation();
@@ -530,7 +543,7 @@ function onContextMenu(e) {
       }
       const fieldHit = fieldFromPoint(e.clientX, e.clientY);
       if (fieldHit) {
-        const rec = state.records.find(function (r) { return r.id === fieldHit.recordId; });
+        const rec = __locusCtx.recordById(fieldHit.recordId);
         if (rec) {
           e.preventDefault();
           e.stopPropagation();
@@ -544,10 +557,9 @@ function onContextMenu(e) {
     } catch (err) { __locusCtx.reportDebug("context-menu", err); }
   }
 
-function bindContextMenu() {
-    if (bindContextMenu.done) return;
-    bindContextMenu.done = true;
-    const ctx = shadow().querySelector(".ctx");
+function bindCtxElement(ctx) {
+    if (!ctx || ctx._bound) return;
+    ctx._bound = true;
     ctx.addEventListener("click", function (e) {
       const btn = e.target.closest && e.target.closest("button[data-act]");
       if (!btn) return;
@@ -564,6 +576,12 @@ function bindContextMenu() {
       e.preventDefault();
       e.stopPropagation();
     });
+  }
+
+function bindContextMenu() {
+    bindCtxElement(shadow().querySelector(".ctx"));
+    if (bindContextMenu.docBound) return;
+    bindContextMenu.docBound = true;
     document.addEventListener("pointerdown", function (e) {
       const menu = state.host && state.host.shadowRoot && state.host.shadowRoot.querySelector(".ctx");
       if (!menu || menu.hidden) return;
@@ -572,6 +590,7 @@ function bindContextMenu() {
       hideCtx(true);
     }, true);
     document.addEventListener("pointerup", function (e) {
+      if (state.inspectOn) return;
       if (e.button !== 2 || e.__locusCtxHandled) return;
       if (["panel", "res-modal-backdrop", "tooltip", "ctx", "field-card", "field-column-status"].some(function (name) { return pathHasClass(e, name); })) return;
       const hit = state.annotateOn ? regionTargetFromEvent(e) : null;
@@ -581,7 +600,7 @@ function bindContextMenu() {
         return;
       }
       if (fieldHit) {
-        const rec = state.records.find(function (r) { return r.id === fieldHit.recordId; });
+        const rec = __locusCtx.recordById(fieldHit.recordId);
         if (rec) {
           e.preventDefault();
           e.stopPropagation();

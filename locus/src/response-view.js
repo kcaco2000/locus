@@ -6,7 +6,8 @@
       .replace(/&/g, "&amp;")
       .replace(/</g, "&lt;")
       .replace(/>/g, "&gt;")
-      .replace(/"/g, "&quot;");
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
   }
 
   function analyze(rawBody) {
@@ -44,9 +45,10 @@
     var allFoldIds = [];
     var nestedFoldIds = [];
 
-    function walk(value, depth, key, hasComma, ancestors) {
+    function walk(value, depth, key, hasComma, ancestors, jsonPath) {
       var indent = "  ".repeat(depth);
-      var keyPrefix = key !== null ? JSON.stringify(key) + ": " : "";
+      var keyJson = key !== null ? JSON.stringify(key) : "";
+      var keyPrefix = key !== null ? keyJson + ": " : "";
       var comma = hasComma ? "," : "";
 
       if (Array.isArray(value)) {
@@ -56,6 +58,7 @@
             depth: depth,
             indent: indent,
             key: key,
+            keyJson: keyJson,
             kind: "empty-array",
             comma: comma,
             foldId: null,
@@ -63,6 +66,7 @@
             closeComma: "",
             itemCount: 0,
             ancestors: ancestors.slice(),
+            jsonPath: jsonPath,
             plain: indent + keyPrefix + "[]" + comma
           });
           return;
@@ -75,6 +79,7 @@
           depth: depth,
           indent: indent,
           key: key,
+          keyJson: keyJson,
           kind: "open",
           blockType: "array",
           comma: "",
@@ -83,18 +88,20 @@
           closeComma: comma,
           itemCount: value.length,
           ancestors: ancestors.slice(),
+          jsonPath: jsonPath,
           plain: indent + keyPrefix + "["
         };
         lines.push(openArr);
         var childAncestors = ancestors.concat([arrFoldId]);
         for (var i = 0; i < value.length; i++) {
-          walk(value[i], depth + 1, null, i < value.length - 1, childAncestors);
+          walk(value[i], depth + 1, null, i < value.length - 1, childAncestors, (jsonPath ? jsonPath : "") + "[" + i + "]");
         }
         lines.push({
           lineNo: lines.length + 1,
           depth: depth,
           indent: indent,
           key: null,
+          keyJson: "",
           kind: "close",
           blockType: "array",
           comma: comma,
@@ -103,6 +110,7 @@
           closeComma: "",
           itemCount: 0,
           ancestors: childAncestors.slice(),
+          jsonPath: "",
           plain: indent + "]" + comma
         });
         openArr.closeLine = lines.length;
@@ -117,6 +125,7 @@
             depth: depth,
             indent: indent,
             key: key,
+            keyJson: keyJson,
             kind: "empty-object",
             comma: comma,
             foldId: null,
@@ -124,6 +133,7 @@
             closeComma: "",
             itemCount: 0,
             ancestors: ancestors.slice(),
+            jsonPath: jsonPath,
             plain: indent + keyPrefix + "{}" + comma
           });
           return;
@@ -136,6 +146,7 @@
           depth: depth,
           indent: indent,
           key: key,
+          keyJson: keyJson,
           kind: "open",
           blockType: "object",
           comma: "",
@@ -144,18 +155,21 @@
           closeComma: comma,
           itemCount: keys.length,
           ancestors: ancestors.slice(),
+          jsonPath: jsonPath,
           plain: indent + keyPrefix + "{"
         };
         lines.push(openObj);
         var objChildAncestors = ancestors.concat([objFoldId]);
         for (var j = 0; j < keys.length; j++) {
-          walk(value[keys[j]], depth + 1, keys[j], j < keys.length - 1, objChildAncestors);
+          var childKey = keys[j];
+          walk(value[childKey], depth + 1, childKey, j < keys.length - 1, objChildAncestors, jsonPath ? jsonPath + "." + childKey : childKey);
         }
         lines.push({
           lineNo: lines.length + 1,
           depth: depth,
           indent: indent,
           key: null,
+          keyJson: "",
           kind: "close",
           blockType: "object",
           comma: comma,
@@ -164,6 +178,7 @@
           closeComma: "",
           itemCount: 0,
           ancestors: objChildAncestors.slice(),
+          jsonPath: "",
           plain: indent + "}" + comma
         });
         openObj.closeLine = lines.length;
@@ -171,24 +186,28 @@
       }
 
       var primText = JSON.stringify(value);
+      var leafPath = jsonPath || (typeof value === "number" ? "value" : "text");
       lines.push({
         lineNo: lines.length + 1,
         depth: depth,
         indent: indent,
         key: key,
+        keyJson: keyJson,
         kind: "primitive",
         value: value,
+        primText: primText,
         comma: comma,
         foldId: null,
         closeLine: 0,
         closeComma: "",
         itemCount: 0,
         ancestors: ancestors.slice(),
+        jsonPath: leafPath,
         plain: indent + keyPrefix + primText + comma
       });
     }
 
-    walk(parsed, 0, null, false, []);
+    walk(parsed, 0, null, false, [], "");
     return {
       isJson: true,
       lines: lines,
@@ -299,7 +318,7 @@
 
     emit(line.indent, "");
     if (line.key !== null) {
-      emit(JSON.stringify(line.key), "j-key");
+      emit(line.keyJson || JSON.stringify(line.key), "j-key");
       emit(": ", "j-punct");
     }
 
@@ -318,7 +337,7 @@
     } else if (line.kind === "empty-object") {
       emit("{}" + line.comma, "j-punct");
     } else if (line.kind === "primitive") {
-      var rawVal = JSON.stringify(line.value);
+      var rawVal = line.primText != null ? line.primText : JSON.stringify(line.value);
       var valCls = "j-str";
       if (line.value === null) valCls = "j-null";
       else if (typeof line.value === "boolean") valCls = "j-bool";
@@ -332,12 +351,27 @@
     return html;
   }
 
+  function findLineByPath(lines, targetPath) {
+    if (!targetPath || !lines || !lines.length) return -1;
+    var want = String(targetPath);
+    var wildcard = want.indexOf("[]") !== -1;
+    for (var i = 0; i < lines.length; i++) {
+      var lp = lines[i].jsonPath;
+      if (!lp) continue;
+      if (lp === want) return i;
+      if (wildcard && lp.replace(/\[\d+\]/g, "[]") === want) return i;
+    }
+    return -1;
+  }
+
   function renderLinesHtml(model, options) {
     var opts = options || {};
     var showLineNumbers = !!opts.showLineNumbers;
     var enableFold = !!opts.enableFold && model.foldCount > 0;
     var foldedIds = opts.foldedIds || null;
     var query = opts.query || "";
+    var highlightPath = opts.highlightPath || "";
+    var inspectedLineIndex = (highlightPath && model.isJson) ? findLineByPath(model.lines, highlightPath) : -1;
     var matches = query ? findMatches(model.lines, query) : [];
     var activeIdx = matches.length
       ? Math.max(0, Math.min(Number(opts.activeMatchIndex) || 0, matches.length - 1))
@@ -354,6 +388,7 @@
     for (var i = 0; i < model.lines.length; i++) {
       var line = model.lines[i];
       var lineMatches = byLine[i] || null;
+      var isInspected = i === inspectedLineIndex;
       var isHidden = false;
       if (foldedIds && foldedIds.size && line.ancestors.length) {
         for (var a = 0; a < line.ancestors.length; a++) {
@@ -366,10 +401,13 @@
       var isFolded = !!(line.foldId !== null && foldedIds && foldedIds.has(line.foldId));
       var cls = "code-row";
       if (lineMatches) cls += " hit-row";
+      if (isInspected) cls += " inspected-row";
       if (isFolded) cls += " is-folded";
       if (isHidden) cls += " folded-child";
 
       var attrs = ' data-line="' + line.lineNo + '"';
+      if (line.jsonPath) attrs += ' data-json-path="' + esc(line.jsonPath) + '"';
+      if (isInspected) attrs += ' data-inspected-row="1"';
       if (line.foldId !== null) attrs += ' data-fold-id="' + line.foldId + '"';
       if (line.ancestors.length) attrs += ' data-ancestors=",' + line.ancestors.join(",") + ',"';
 
@@ -404,6 +442,7 @@
       matches: matches,
       matchCount: matches.length,
       activeMatchIndex: activeIdx,
+      inspectedLineIndex: inspectedLineIndex,
       lineCount: model.lines.length
     };
   }
@@ -418,6 +457,7 @@
     buildJsonLines: buildJsonLines,
     buildPlainLines: buildPlainLines,
     findMatches: findMatches,
+    findLineByPath: findLineByPath,
     renderLinesHtml: renderLinesHtml,
     collapseAllTargets: collapseAllTargets
   };

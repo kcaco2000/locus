@@ -6,6 +6,8 @@ importScripts("src/debug-log.js", "src/tab-state.js");
 
 const PERSIST_DELAY = 150;
 const store = LocusTabState.createStore();
+const lastBadgeText = new Map();
+const styledBadgeTabs = new Set();
 let hydratedPromise = null;
 let writeTimer = null;
 let writeChain = Promise.resolve();
@@ -22,6 +24,7 @@ function ensureHydrated() {
       store.hydrate(data && data[LocusTabState.STORAGE_KEY]);
       refreshBadges();
     }).catch((err) => {
+      hydratedPromise = null;
       reportDebug("session-read", err);
     });
   }
@@ -49,20 +52,34 @@ function schedulePersist() {
   }, PERSIST_DELAY);
 }
 
-function updateBadge(tabId) {
+function updateBadge(tabId, force) {
   const id = Number(tabId);
   if (!Number.isInteger(id) || id < 0) return;
   const n = store.count(id);
   const text = n === 0 ? "" : n > 99 ? "99+" : String(n);
+  if (!force && lastBadgeText.get(id) === text) return;
+  lastBadgeText.set(id, text);
   try {
-    chrome.action.setBadgeText({ tabId: id, text }).catch(() => {});
-    chrome.action.setBadgeBackgroundColor({ tabId: id, color: "#e85d04" }).catch(() => {});
-    chrome.action.setBadgeTextColor?.({ tabId: id, color: "#ffffff" });
+    Promise.resolve(chrome.action.setBadgeText({ tabId: id, text })).catch(() => {});
+    if (text && !styledBadgeTabs.has(id)) {
+      styledBadgeTabs.add(id);
+      Promise.resolve(chrome.action.setBadgeBackgroundColor({ tabId: id, color: "#e85d04" })).catch(() => {});
+      if (chrome.action.setBadgeTextColor) {
+        Promise.resolve(chrome.action.setBadgeTextColor({ tabId: id, color: "#ffffff" })).catch(() => {});
+      }
+    }
   } catch (_) {}
 }
 
+function clearBadgeCache(tabId) {
+  const id = Number(tabId);
+  if (!Number.isInteger(id) || id < 0) return;
+  lastBadgeText.delete(id);
+  styledBadgeTabs.delete(id);
+}
+
 function refreshBadges() {
-  store.tabIds().forEach((id) => updateBadge(id));
+  store.tabIds().forEach((id) => updateBadge(id, true));
 }
 
 function sendToTab(tabId, message, frameId) {
@@ -74,27 +91,31 @@ function isUninjectable(url) {
   return !url || /^(chrome|chrome-extension|edge|about|devtools|chrome-search):/i.test(url);
 }
 
-function togglePanel(tab) {
+function sendCommandToTab(tab, cmd) {
   if (!tab || tab.id == null || isUninjectable(tab.url || "")) return;
-  sendToTab(tab.id, { type: "command", cmd: "toggle-panel" }, 0);
+  sendToTab(tab.id, { type: "command", cmd }, 0);
 }
 
-function handleActionClick(tab) {
+function dispatchTabCommand(tab, cmd) {
   if (tab && tab.id != null && tab.url) {
-    togglePanel(tab);
+    sendCommandToTab(tab, cmd);
     return;
   }
   const lookup = tab && tab.id != null
     ? chrome.tabs.get(tab.id).catch(() => null)
     : chrome.tabs.query({ active: true, currentWindow: true }).then((tabs) => tabs[0] || null);
-  Promise.resolve(lookup).then(togglePanel).catch(() => {});
+  Promise.resolve(lookup).then((resolved) => sendCommandToTab(resolved, cmd)).catch(() => {});
+}
+
+function handleActionClick(tab) {
+  dispatchTabCommand(tab, "toggle-panel");
 }
 self.handleActionClick = handleActionClick;
 
 function onTabActivated(tabId) {
   return ensureHydrated().then(() => {
     if (store.has(tabId)) {
-      updateBadge(tabId);
+      updateBadge(tabId, true);
       return null;
     }
     return sendToTab(tabId, { type: "command", cmd: "get-summary" }, 0).then((res) => {
@@ -102,7 +123,7 @@ function onTabActivated(tabId) {
         store.applySummary(tabId, res);
         persistNow();
       }
-      updateBadge(tabId);
+      updateBadge(tabId, true);
     });
   }).catch((err) => {
     reportDebug("activate", err);
@@ -138,8 +159,9 @@ function handleMessage(message, sender) {
   }
 
   if (type === "tab-reset" && tabId != null) {
+    clearBadgeCache(tabId);
     const changed = store.resetTab(tabId);
-    updateBadge(tabId);
+    updateBadge(tabId, true);
     if (changed) persistNow();
     return { ok: true };
   }
@@ -153,7 +175,16 @@ function handleMessage(message, sender) {
   return { ok: false };
 }
 
+function handleCommand(command, tab) {
+  if (command !== "toggle-inspect") return;
+  dispatchTabCommand(tab, "toggle-inspect");
+}
+self.handleCommand = handleCommand;
+
 chrome.action.onClicked.addListener(handleActionClick);
+if (chrome.commands && chrome.commands.onCommand) {
+  chrome.commands.onCommand.addListener(handleCommand);
+}
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   try {
@@ -195,6 +226,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 });
 
 chrome.tabs.onRemoved.addListener((tabId) => {
+  clearBadgeCache(tabId);
   ensureHydrated().then(() => {
     if (!store.has(tabId)) return;
     store.remove(tabId);
@@ -207,7 +239,10 @@ chrome.tabs.onActivated.addListener((info) => {
 });
 
 chrome.runtime.onInstalled.addListener(() => {
-  chrome.action.setBadgeBackgroundColor({ color: "#e85d04" }).catch(() => {});
+  Promise.resolve(chrome.action.setBadgeBackgroundColor({ color: "#e85d04" })).catch(() => {});
+  if (chrome.action.setBadgeTextColor) {
+    Promise.resolve(chrome.action.setBadgeTextColor({ color: "#ffffff" })).catch(() => {});
+  }
 });
 
 self.__locusTest = {
@@ -235,7 +270,8 @@ self.__locusTest = {
   forget(tabId) {
     return ensureHydrated().then(() => {
       store.remove(tabId);
-      updateBadge(tabId);
+      clearBadgeCache(tabId);
+      updateBadge(tabId, true);
       return persistNow();
     });
   },

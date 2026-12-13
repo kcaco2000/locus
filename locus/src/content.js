@@ -48,10 +48,14 @@ function ingest(record) {
     }
     if (existing >= 0) state.records[existing] = record;
     else state.records.push(record);
+    __locusCtx.recordsById.set(record.id, record);
     if (state.records.length > MAX_RECORDS) {
       const dropped = state.records.splice(0, state.records.length - MAX_RECORDS);
       dropped.forEach((r) => {
         state.mappings.delete(r.id);
+        __locusCtx.recordsById.delete(r.id);
+        if (state.selectedId === r.id) state.selectedId = null;
+        if (state.inspectedField && state.inspectedField.recordId === r.id) state.inspectedField = null;
       });
     }
     __locusCtx.bumpRecordsVersion();
@@ -173,6 +177,9 @@ function setFieldMode(mode) {
 
 function setPanel(on) {
     if (!isTop) return;
+    if (on && state.inspectOn && __locusCtx.setInspect) {
+      __locusCtx.setInspect(false, { restorePanel: false });
+    }
     state.panelOpen = !!on;
     if (on) {
       __locusCtx.ensureHost();
@@ -197,12 +204,16 @@ function syncUi() {
 
 function clearAll() {
     state.records = [];
+    __locusCtx.recordsById.clear();
     __locusCtx.bumpRecordsVersion();
     __locusCtx.cachedOwnerMap = null;
     __locusCtx.cachedOwnerVersion = -1;
     state.mappings.clear();
     state.selectedId = null;
+    state.inspectedField = null;
+    if (state.inspectOn && __locusCtx.setInspect) __locusCtx.setInspect(false, { restorePanel: false });
     state.fieldHits = [];
+    __locusCtx.rebuildFieldHitIndex();
     fieldMatchCache.clear();
     __locusCtx.matchedNodes.clear();
     __locusCtx.hasFullSnapshot = false;
@@ -233,6 +244,7 @@ function getPublicState() {
       ok: true,
       annotateOn: state.annotateOn,
       panelOpen: state.panelOpen,
+      inspectOn: state.inspectOn,
       fieldMode: state.fieldMode,
       count: state.records.length,
       mapped: state.records.filter(function (r) { return __locusCtx.liveContainers(r.id).length > 0; }).length,
@@ -259,8 +271,27 @@ function updateDebug() {
     try {
       if (!isTop) return;
       const host = __locusCtx.ensureHost();
+      const pathCache = new Map();
+      const cachedCssPath = function (el) {
+        if (!el) return "";
+        if (pathCache.has(el)) return pathCache.get(el);
+        const p = __locusCtx.cssPath(el);
+        pathCache.set(el, p);
+        return p;
+      };
+      const fieldsByRecord = new Map();
+      for (let i = 0; i < state.fieldHits.length; i++) {
+        const h = state.fieldHits[i];
+        let list = fieldsByRecord.get(h.recordId);
+        if (!list) { list = []; fieldsByRecord.set(h.recordId, list); }
+        if (list.length < 160) {
+          list.push({ path: h.path, text: h.text, selector: cachedCssPath(h.el) });
+        }
+      }
+      let mappedCount = 0;
       const summary = state.records.map(function (r, i) {
         const cons = __locusCtx.liveContainers(r.id);
+        if (cons.length > 0) mappedCount++;
         const m = state.mappings.get(r.id);
         return {
           i: i + 1,
@@ -272,23 +303,22 @@ function updateDebug() {
           reasons: m ? Array.from(new Set(m.containers.map(function (c) { return c.reason; }))) : [],
           regions: cons.map(function (c) {
             return {
-              selector: __locusCtx.cssPath(c.el),
+              selector: cachedCssPath(c.el),
               confidence: c.confidence || 0,
               reason: c.reason || ""
             };
           }),
-          fields: state.fieldHits.filter(function (h) { return h.recordId === r.id; }).slice(0, 160).map(function (h) {
-            return { path: h.path, text: h.text, selector: __locusCtx.cssPath(h.el) };
-          })
+          fields: fieldsByRecord.get(r.id) || []
         };
       });
       host.setAttribute("data-locus-count", String(state.records.length));
       host.setAttribute("data-locus-annotate", state.annotateOn ? "1" : "0");
       host.setAttribute("data-locus-panel", state.panelOpen ? "1" : "0");
+      host.setAttribute("data-locus-inspect", state.inspectOn ? "1" : "0");
       host.setAttribute("data-locus-field-mode", state.fieldMode);
       host.setAttribute("data-locus-min-ms", String(__locusCtx.minDurationMs()));
       __locusCtx.publishLayout(host.shadowRoot && host.shadowRoot.querySelector(".panel"));
-      host.setAttribute("data-locus-mapped", String(summary.filter(function (s) { return s.regionCount > 0; }).length));
+      host.setAttribute("data-locus-mapped", String(mappedCount));
       host.setAttribute("data-locus-rematch-count", String(rematchStats.count));
       host.setAttribute("data-locus-rematch-ms", String(Math.round(rematchStats.totalMs * 10) / 10));
       host.setAttribute("data-locus-scan-nodes", String(rematchStats.scannedNodes));
@@ -352,7 +382,6 @@ function boot() {
     if (document.documentElement) __locusCtx.ensureHost();
     __locusCtx.bindWindowSignals();
     __locusCtx.bindContextMenu();
-    __locusCtx.setFieldHoverTracking(true);
     LocusFieldMode.observe(setFieldMode);
     loadUrlRules();
     loadMinDuration();
@@ -393,7 +422,11 @@ function boot() {
       else if (cmd === "toggle-annotate") setAnnotate(!state.annotateOn);
       else if (cmd === "set-panel") setPanel(!!message.payload);
       else if (cmd === "toggle-panel") setPanel(!state.panelOpen);
-      else if (cmd === "clear") clearAll();
+      else if (cmd === "set-inspect") {
+        if (__locusCtx.setInspect) __locusCtx.setInspect(!!message.payload, { restorePanel: false });
+      } else if (cmd === "toggle-inspect") {
+        if (__locusCtx.setInspect) __locusCtx.setInspect(!state.inspectOn, { restorePanel: true });
+      } else if (cmd === "clear") clearAll();
       else if (cmd === "get-summary") {
         if (!isTop) {
           sendResponse({ ok: false });
@@ -479,7 +512,7 @@ function boot() {
         sendResponse({ ok: true, fallbackCount: rematchStats.fallbackCount });
         return true;
       }
-      sendResponse({ ok: true, annotateOn: state.annotateOn, panelOpen: state.panelOpen, fieldMode: state.fieldMode });
+      sendResponse({ ok: true, annotateOn: state.annotateOn, panelOpen: state.panelOpen, inspectOn: state.inspectOn, fieldMode: state.fieldMode });
     } catch (err) {
       __locusCtx.reportDebug("command", err);
       try { sendResponse({ ok: false, error: String(err) }); } catch (_) {}
@@ -504,6 +537,7 @@ function boot() {
   app.installMatcher(ctx);
   app.installOverlay(ctx);
   app.installFieldDisplay(ctx);
+  app.installInspect(ctx);
   app.installResponseModal(ctx);
   app.installPanel(ctx);
   app.installContent(ctx);

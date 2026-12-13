@@ -96,6 +96,10 @@ protoStore.applySummary(1, { ids: ["toString", "constructor", "normal"] });
 assert("applySummary handles Object.prototype keys", protoStore.count(1) === 3, String(protoStore.count(1)));
 protoStore.drop(1, ["toString"]);
 assert("drop handles Object.prototype keys", protoStore.snapshot().tabs["1"].ids.join(",") === "constructor,normal", protoStore.snapshot().tabs["1"].ids.join(","));
+protoStore.clearRecords(1);
+assert("bytes matches empty tab overhead after clearRecords", protoStore.bytes() === 2 + 1 + 48, String(protoStore.bytes()));
+protoStore.remove(1);
+assert("bytes returns to baseline after remove", protoStore.bytes() === 2, String(protoStore.bytes()));
 
 if (process.exitCode) process.exit(process.exitCode);
 console.log("tab state checks passed");

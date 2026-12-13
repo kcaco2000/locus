@@ -29,6 +29,7 @@ h2 { margin: 0; font-size: 15px; }
 .sec-h { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 6px; }
 .help { margin: 0 0 12px; font-size: 12px; }
 .shortcut-help { margin-bottom: 0; }
+.shortcut-line { margin-top: 6px; }
 .address-help { margin-top: 4px; }
 kbd {
   display: inline-block;

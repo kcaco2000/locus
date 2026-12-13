@@ -6,7 +6,7 @@ Locus 是一个 Chrome Manifest V3 扩展，用于捕获当前页面的 `fetch` 
 
 - `locus/manifest.json` 声明扩展权限、页面入口和内容脚本的加载顺序。`locus/` 是加载扩展时选择的目录。
 - `locus/src/inject.js` 在 MAIN world 的 `document_start` 挂钩 `fetch` 和 XHR，通过内容脚本握手下发的随机事件名私有 `CustomEvent` 发送捕获记录。修改挂钩时，保留页面原有的响应、响应流和异常行为。
-- ISOLATED world 内容脚本按 `manifest.json` 顺序拆分为 `debug-log.js`、`url-rules.js`、`field-mode.js`、`duration.js`、`response-view.js`、`content-styles.js`、`content-core.js`、`table-align.js`、`matcher.js`、`overlay.js`、`field-display.js`、`response-modal.js`、`panel.js` 与装配入口 `content.js`，通过 Shadow DOM 渲染标注、请求面板和右键菜单。修改页面扫描时，继续跳过扩展自身的节点，并保留扫描上限。
+- ISOLATED world 内容脚本按 `manifest.json` 顺序拆分为 `debug-log.js`、`url-rules.js`、`field-mode.js`、`duration.js`、`response-view.js`、`content-styles.js`、`content-core.js`、`table-align.js`、`matcher.js`、`overlay.js`、`field-display.js`、`inspect.js`、`response-modal.js`、`panel.js` 与装配入口 `content.js`，通过 Shadow DOM 渲染标注、检查器、请求面板和右键菜单。修改页面扫描时，继续跳过扩展自身的节点，并保留扫描上限。
 - `locus/background.js` 是 service worker，配合 `locus/src/tab-state.js` 仅维护每页的轻量记录 ID 列表与界面状态并持久化到 `chrome.storage.session`（不存请求/响应正文），同时维护角标并响应工具栏点击。改动消息格式时，同步检查发送端和接收端。
 - `locus/options/` 是地址截断设置页。设置预览和内容脚本共用 `locus/src/url-rules.js`，规则通过 `chrome.storage.sync` 保存。点击工具栏图标会打开或关闭当前页的请求面板；区域标注、字段显示、重新加载和版本都在面板里。
 

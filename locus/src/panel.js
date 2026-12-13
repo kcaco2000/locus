@@ -7,20 +7,41 @@
 function installPanel(__locusCtx) {
   const isTop = __locusCtx.isTop;
   const state = __locusCtx.state;
+  let lastDetailsSig = "";
+  let durationSaveTimer = 0;
+
+function resetPanelDetailsCache() {
+    lastDetailsSig = "";
+  }
+
 function minDurationMs() {
     const n = Number(state.filters.minDuration);
     if (!isFinite(n) || n <= 0) return 0;
     return n;
   }
 
-function setMinDuration(ms) {
-    const n = Number(ms);
-    state.filters.minDuration = isFinite(n) && n > 0 ? n : 0;
+function persistMinDuration(ms) {
     try {
-      chrome.storage.local.set({ minDurationMs: state.filters.minDuration }, function () {
+      chrome.storage.local.set({ minDurationMs: ms }, function () {
         void chrome.runtime.lastError;
       });
     } catch (_) {}
+  }
+
+function setMinDuration(ms, opts) {
+    const n = Number(ms);
+    const next = isFinite(n) && n > 0 ? n : 0;
+    if (opts && opts.skipIfSame && next === minDurationMs()) return;
+    state.filters.minDuration = next;
+    clearTimeout(durationSaveTimer);
+    if (opts && opts.debounceStorage) {
+      durationSaveTimer = setTimeout(function () {
+        durationSaveTimer = 0;
+        persistMinDuration(state.filters.minDuration);
+      }, 150);
+    } else {
+      persistMinDuration(next);
+    }
     if (isTop && state.panelOpen) renderPanel(false);
     __locusCtx.updateDebug();
   }
@@ -43,16 +64,15 @@ function cheapSearchBlob(rec) {
   }
 
 function fieldLeaf(path) {
-    const clean = String(path || "").replace(/\[\d+\]/g, "");
-    const parts = clean.split(".").filter(Boolean);
-    const leaf = parts.length ? parts[parts.length - 1] : "";
+    const leaf = __locusCtx.leafName(path);
     if (!leaf || leaf === "text" || leaf === "value") return "";
     return leaf;
   }
 
 function responseSearchHit(rec, q) {
     if (!rec || !q) return null;
-    if (rec._searchQ === q && Object.prototype.hasOwnProperty.call(rec, "_searchHit")) return rec._searchHit;
+    const cache = __locusCtx.getRecordCache(rec);
+    if (cache && cache.searchQ === q && cache.searchHit !== undefined) return cache.searchHit;
     let hit = null;
     const fields = __locusCtx.ensureFields(rec);
     for (let i = 0; i < fields.length; i++) {
@@ -68,8 +88,10 @@ function responseSearchHit(rec, q) {
       const body = rec.responseBody == null ? "" : String(rec.responseBody);
       if (body.toLowerCase().indexOf(q) !== -1) hit = { path: "", text: "", leaf: "", raw: true };
     }
-    rec._searchQ = q;
-    rec._searchHit = hit;
+    if (cache) {
+      cache.searchQ = q;
+      cache.searchHit = hit;
+    }
     return hit;
   }
 
@@ -174,8 +196,11 @@ function forgetHiddenRecords() {
     }
     if (!dropped.length) return false;
     state.records = kept;
+    __locusCtx.rebuildRecordIndex();
     __locusCtx.bumpRecordsVersion();
     if (state.selectedId && dropped.indexOf(state.selectedId) !== -1) state.selectedId = null;
+    if (state.inspectedField && dropped.indexOf(state.inspectedField.recordId) !== -1) state.inspectedField = null;
+    resetPanelDetailsCache();
     try {
       chrome.runtime.sendMessage({ type: "drop-records", ids: dropped }, function () {
         void chrome.runtime.lastError;
@@ -318,7 +343,12 @@ function expandButton(id, enabled) {
     return '<button type="button" class="btn btn-expand" data-act="expand-result" data-id="' + __locusCtx.esc(id) + '" data-tip="放大查看" aria-label="放大查看">' + expandIconSvg() + "</button>";
   }
 
-function renderResponsePreview(rec) {
+function inspectedPathFor(rec) {
+    if (!rec || !state.inspectedField || state.inspectedField.recordId !== rec.id) return "";
+    return state.inspectedField.path || "";
+  }
+
+function renderResponsePreview(rec, preInfo) {
     const viewApi = globalThis.LocusResponseView;
     const body = rec && rec.responseBody;
     if (!viewApi) {
@@ -326,14 +356,15 @@ function renderResponsePreview(rec) {
       if (!text) return '<div class="empty">（空）</div>';
       return '<div class="pre">' + __locusCtx.esc(text) + (rec.responseBodyTruncated ? '<div class="meta">…已截断（超过 200KB）</div>' : "") + "</div>";
     }
-    const info = viewApi.analyze(body);
+    const info = preInfo || viewApi.analyze(body);
     if (info.isEmpty) return '<div class="empty">（空）</div>';
     const model = info.isJson ? viewApi.buildJsonLines(info.parsed) : viewApi.buildPlainLines(info.rawText);
     const enableFold = info.isJson && model.foldCount > 0;
     const rendered = viewApi.renderLinesHtml(model, {
       showLineNumbers: false,
       enableFold: enableFold,
-      query: (state.filters.q || "").trim()
+      query: (state.filters.q || "").trim(),
+      highlightPath: inspectedPathFor(rec)
     });
     return '<div class="pre res-code" data-response-body="1">' +
       '<div class="code-lines wrap' + (enableFold ? " has-fold" : "") + '">' + rendered.html + "</div>" +
@@ -417,22 +448,54 @@ function collapsibleToggle(section, label, countText) {
 
 function fieldDetailSection(id) {
     const hits = state.fieldHits.filter(function (h) { return h.recordId === id; });
-    if (!hits.length) return "";
+    const inspected = state.inspectedField && state.inspectedField.recordId === id ? state.inspectedField : null;
+    if (!hits.length && !inspected) return "";
     const rows = [];
     const seen = new Set();
+    if (inspected && inspected.path) {
+      const key = inspected.path + "|" + (inspected.text || "");
+      seen.add(key);
+      rows.push({ path: inspected.path, text: inspected.text || "", inspected: true });
+    }
     for (let i = 0; i < hits.length; i++) {
       const h = hits[i];
       const key = h.path + "|" + h.text;
       if (seen.has(key)) continue;
       seen.add(key);
-      rows.push([h.path, h.text]);
+      rows.push({ path: h.path, text: h.text, inspected: !!(inspected && h.path === inspected.path) });
       if (rows.length >= 12) break;
     }
     const collapsed = state.collapsedSections.has("field-paths");
+    const tableHtml = "<table class='kv'>" + rows.map(function (row) {
+      return "<tr" + (row.inspected ? " class='inspected-field' data-inspected-field='1'" : "") + ">" +
+        "<td class='k'>" + __locusCtx.esc(row.path) + "</td>" +
+        "<td class='v'>" + __locusCtx.esc(row.text) + "</td></tr>";
+    }).join("") + "</table>";
     return '<div class="sec" data-section-block="field-paths">' +
       '<div class="sec-h">' + collapsibleToggle("field-paths", "字段路径", rows.length + " 项") + "</div>" +
       '<div class="sec-content" id="locus-sec-field-paths"' + (collapsed ? " hidden" : "") + ">" +
-        kvTable(rows) +
+        tableHtml +
+      "</div>" +
+    "</div>";
+  }
+
+function inspectedBannerHtml(rec) {
+    const path = inspectedPathFor(rec);
+    if (!path) return "";
+    const text = state.inspectedField && state.inspectedField.text ? state.inspectedField.text : "";
+    return '<div class="inspected-bar" data-role="inspected-bar">' +
+      '<div class="inspected-bar-main">' +
+        '<span class="inspected-tag">已定位字段</span>' +
+        '<code class="inspected-path" title="' + __locusCtx.esc(path) + '">' + __locusCtx.esc(path) + "</code>" +
+        (text ? '<span class="inspected-val" title="' + __locusCtx.esc(text) + '">= ' + __locusCtx.esc(text) + "</span>" : "") +
+      "</div>" +
+      '<div class="inspected-bar-actions">' +
+        '<button type="button" class="btn" data-act="copy-inspected-path" data-path="' + __locusCtx.esc(path) + '">复制路径</button>' +
+        '<button type="button" class="btn" data-act="copy-inspected-name" data-path="' + __locusCtx.esc(path) + '">复制字段名</button>' +
+        '<button type="button" class="btn" data-act="jump-inspected-json">定位响应</button>' +
+        '<button type="button" class="icon-btn inspected-clear" data-act="clear-inspected" data-tip="清除定位标记" aria-label="清除定位标记">' +
+          icon('<path d="M7 7l10 10M17 7L7 17"/>') +
+        "</button>" +
       "</div>" +
     "</div>";
   }
@@ -448,16 +511,17 @@ function displayUrl(url) {
   }
 
 function responseBytes(rec) {
-    const headers = rec.responseHeaders || {};
-    const keys = Object.keys(headers);
-    for (let i = 0; i < keys.length; i++) {
-      if (/^content-length$/i.test(keys[i])) {
-        const n = Number(headers[keys[i]]);
-        if (isFinite(n) && n >= 0) return n;
-      }
+    const cl = __locusCtx.headerValue(rec && rec.responseHeaders, "content-length");
+    if (cl !== "") {
+      const n = Number(cl);
+      if (isFinite(n) && n >= 0) return n;
     }
-    if (rec.responseBody == null) return 0;
-    return String(rec.responseBody).length;
+    if (!rec || rec.responseBody == null) return 0;
+    const str = String(rec.responseBody);
+    try {
+      if (typeof TextEncoder !== "undefined") return new TextEncoder().encode(str).length;
+    } catch (_) {}
+    return str.length;
   }
 
 function byteSize(n) {
@@ -487,7 +551,9 @@ function renderDetails(rec) {
     const sc = __locusCtx.statusClass(rec.status, rec.error);
     const statusText = rec.error && !rec.status ? "ERR" : String(rec.status || "—");
     const paramsText = __locusCtx.formatRequestParams(rec);
-    const resultText = __locusCtx.formatResponseBody(rec);
+    const viewApi = globalThis.LocusResponseView;
+    const resInfo = viewApi ? viewApi.analyze(rec.responseBody) : null;
+    const hasResult = resInfo ? !resInfo.isEmpty : !!__locusCtx.formatResponseBody(rec);
     const apiButton = '<button type="button" class="btn" data-act="copy-api" data-id="' + __locusCtx.esc(rec.id) + '">复制接口地址</button>';
     const urlButton = '<button type="button" class="btn" data-act="copy-url" data-id="' + __locusCtx.esc(rec.id) + '">复制地址</button>';
     return (
@@ -500,6 +566,7 @@ function renderDetails(rec) {
           (shortened ? '<div class="full-url raw">' + __locusCtx.esc(full) + "</div>" : "<span></span>") +
           '<div class="url-actions">' + urlButton + "</div>" +
         "</div>" +
+        inspectedBannerHtml(rec) +
       "</div>" +
       '<div class="detail-body">' +
         '<div class="sec"><div class="sec-h"><span>请求参数</span>' +
@@ -519,7 +586,7 @@ function renderDetails(rec) {
           '<div class="res-meta">' +
             '<span class="chip ' + __locusCtx.esc((rec.method || "").toLowerCase()) + '">' + __locusCtx.esc(rec.method) + "</span>" +
             '<span class="chip ' + sc + '">' + __locusCtx.esc(statusText) + "</span>" +
-            "<span>" + __locusCtx.esc(String(rec.duration || 0)) + " ms</span>" +
+            "<span>" + __locusCtx.esc(__locusCtx.formatDuration(rec.duration)) + "</span>" +
             "<span>" + __locusCtx.esc(byteSize(responseBytes(rec))) + "</span>" +
           "</div>" +
           '<div class="reason">' + __locusCtx.esc(reasonText(rec.id)) + " · 来源 " + __locusCtx.esc(rec.initiator || "") + "</div>" +
@@ -538,17 +605,45 @@ function renderDetails(rec) {
             '<div class="sec-h subline">' +
               collapsibleToggle("response-body", "响应体", "") +
               '<div class="sec-actions">' +
-                copyButton("copy-result", rec.id, "复制请求结果", !!resultText, "无响应结果") +
-                expandButton(rec.id, !!resultText) +
+                copyButton("copy-result", rec.id, "复制请求结果", hasResult, "无响应结果") +
+                expandButton(rec.id, hasResult) +
               "</div>" +
             "</div>" +
             '<div class="sec-content" id="locus-sec-response-body"' + (state.collapsedSections.has("response-body") ? " hidden" : "") + ">" +
-              renderResponsePreview(rec) +
+              renderResponsePreview(rec, resInfo) +
             "</div>" +
           "</div>" +
         "</div>" +
       "</div>"
     );
+  }
+
+function detailsSignature(rec) {
+    if (!rec) return "none";
+    const inspected = state.inspectedField && state.inspectedField.recordId === rec.id
+      ? (state.inspectedField.path + "=" + (state.inspectedField.text || ""))
+      : "";
+    let fieldCount = 0;
+    let fieldPreview = "";
+    for (let i = 0; i < state.fieldHits.length; i++) {
+      const h = state.fieldHits[i];
+      if (h.recordId !== rec.id) continue;
+      fieldCount++;
+      if (fieldCount <= 12) fieldPreview += "|" + h.path + ":" + h.text;
+    }
+    const bodyLen = rec.responseBody == null ? -1 : String(rec.responseBody).length;
+    return [
+      rec.id,
+      rec.status,
+      rec.duration,
+      rec.error || "",
+      bodyLen,
+      displayUrl(rec.url || ""),
+      (state.filters.q || "").trim(),
+      inspected,
+      reasonText(rec.id),
+      fieldCount + fieldPreview
+    ].join("\x1f");
   }
 
 function copyText(text, okMsg) {
@@ -560,7 +655,7 @@ function copyText(text, okMsg) {
       ta.setAttribute("readonly", "");
       ta.style.cssText = "position:fixed;top:0;left:0;width:1px;height:1px;opacity:0;";
       document.documentElement.appendChild(ta);
-      ta.focus();
+      ta.focus({ preventScroll: true });
       ta.select();
       ta.setSelectionRange(0, value.length);
       const ok = document.execCommand("copy");
@@ -579,7 +674,11 @@ function copyText(text, okMsg) {
   }
 
 function exportAll() {
-    const blob = new Blob([JSON.stringify(state.records, null, 2)], { type: "application/json" });
+    const clean = JSON.stringify(state.records, function (key, value) {
+      if (key && key.charAt(0) === "_") return undefined;
+      return value;
+    }, 2);
+    const blob = new Blob([clean], { type: "application/json" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
@@ -598,6 +697,7 @@ function icon(paths) {
 function panelSkeleton() {
     const icons = {
       close: icon('<path d="M7 7l10 10M17 7L7 17"/>'),
+      inspect: icon('<path d="M12 4H6.5A2.5 2.5 0 0 0 4 6.5v11A2.5 2.5 0 0 0 6.5 20H11"/><path d="M12 12l8 3-3.4 1.3L15.2 20 12 12z"/>'),
       rules: icon('<path d="M4 8h16M4 16h16"/><circle cx="9" cy="8" r="2.1"/><circle cx="15" cy="16" r="2.1"/>'),
       curl: icon('<path d="M5 8l5 4-5 4M12 18h7"/>'),
       export: icon('<path d="M12 4v10M8 10l4 4 4-4M5 20h14"/>'),
@@ -636,6 +736,7 @@ function panelSkeleton() {
           '<div class="hide-pop" data-role="hidden-pop" hidden></div>' +
         "</div>" +
         '<div class="actions">' +
+          tipBtn("inspect", "检查元素", icons.inspect) +
           '<div class="field-mode" data-role="annotate-mode" data-value="off">' +
             '<button type="button" class="field-mode-trigger" aria-haspopup="listbox" aria-expanded="false" aria-controls="locus-annotate-menu" aria-label="区域标注，当前关闭">' +
               '<span class="field-mode-k">区域标注</span><span class="field-mode-value">关闭</span>' +
@@ -681,7 +782,7 @@ function panelSkeleton() {
         '<span data-role="version"></span>' +
       "</footer>" +
       ["top", "right", "bottom", "left", "top-left", "top-right", "bottom-left", "bottom-right"].map(function (edge) {
-        return '<div class="resize" data-role="resize" data-edge="' + edge + '" aria-label="拖动调整大小"><span class="line" style="display:none"></span></div>';
+        return '<div class="resize" data-role="resize" data-edge="' + edge + '" aria-label="拖动调整大小"><span class="line"></span></div>';
       }).join("")
     );
   }
@@ -835,31 +936,12 @@ function bindPanelOnce() {
       "bottom-left": { x: -1, y: 1 }, "bottom-right": { x: 1, y: 1 }
     };
     let resize = null;
-    let hotEdge = "";
-    let hotUntil = 0;
-    // Style writes made inside the pointer event never reach the screen. This
-    // timer is started with the panel, so its display updates do paint.
-    setInterval(function () {
-      const edge = Date.now() < hotUntil ? hotEdge : "";
-      panel.querySelectorAll("[data-role=resize]").forEach(function (handle) {
-        const line = handle.querySelector(".line");
-        if (!line) return;
-        const show = handle.dataset.edge === edge ? "block" : "none";
-        if (line.style.display !== show) line.style.display = show;
-      });
-    }, 32);
     panel.querySelectorAll("[data-role=resize]").forEach(function (handle) {
       const axis = resizeAxis[handle.dataset.edge];
-      handle.addEventListener("pointerenter", function () {
-        hotEdge = handle.dataset.edge;
-        hotUntil = Date.now() + 1000 * 60 * 60;
-      });
-      handle.addEventListener("pointerleave", function () {
-        if (hotEdge === handle.dataset.edge) hotUntil = Date.now() + 200;
-      });
       handle.addEventListener("pointerdown", function (e) {
         if (e.button !== 0 || resize || !axis) return;
         handle.setPointerCapture(e.pointerId);
+        handle.classList.add("dragging");
         resize = { id: e.pointerId, x: e.clientX, y: e.clientY, rect: panel.getBoundingClientRect(), moved: false, axis: axis };
         e.preventDefault();
         e.stopPropagation();
@@ -898,6 +980,7 @@ function bindPanelOnce() {
         if (e.type === "pointerup") resizeToPointer(e);
         const start = resize.rect;
         resize = null;
+        handle.classList.remove("dragging");
         const rect = panel.getBoundingClientRect();
         if (!rect.width || !rect.height || (rect.width === start.width && rect.height === start.height)) return;
         state.panelWidth = Math.round(rect.width);
@@ -960,14 +1043,14 @@ function bindPanelOnce() {
           renderPanel(false);
         }, 200);
       } else if (t.dataset.role === "duration") {
-        setMinDuration(t.value === "" ? 0 : t.value);
+        setMinDuration(t.value === "" ? 0 : t.value, { debounceStorage: true, skipIfSame: true });
       }
     });
     panel.addEventListener("change", function (e) {
       const t = e.target;
       if (t.dataset.role === "method") state.filters.method = t.value;
       if (t.dataset.role === "status") state.filters.status = t.value;
-      if (t.dataset.role === "duration") setMinDuration(t.value === "" ? 0 : t.value);
+      if (t.dataset.role === "duration") setMinDuration(t.value === "" ? 0 : t.value, { skipIfSame: true });
       else renderPanel(false);
     });
     const fieldRoot = panel.querySelector("[data-role=field-mode]");
@@ -1002,23 +1085,30 @@ function bindPanelOnce() {
     }
     bindMenuKeys(fieldRoot, "field-option", __locusCtx.setFieldMenuOpen);
     bindMenuKeys(annotateRoot, "annotate-option", __locusCtx.setAnnotateMenuOpen);
-    document.addEventListener("pointerdown", function (e) {
-      const path = e.composedPath ? e.composedPath() : [];
-      if (fieldRoot.querySelector(".field-mode-menu") && !fieldRoot.querySelector(".field-mode-menu").hidden && path.indexOf(fieldRoot) === -1) {
-        __locusCtx.setFieldMenuOpen(false);
-      }
-      if (annotateRoot.querySelector(".field-mode-menu") && !annotateRoot.querySelector(".field-mode-menu").hidden && path.indexOf(annotateRoot) === -1) {
-        __locusCtx.setAnnotateMenuOpen(false);
-      }
-      const hiddenWrap = panel.querySelector("[data-role=hidden-wrap]");
-      if (hiddenWrap && state.hiddenOpen && path.indexOf(hiddenWrap) === -1) {
-        state.hiddenOpen = false;
-        const pop = hiddenWrap.querySelector("[data-role=hidden-pop]");
-        const chip = hiddenWrap.querySelector("[data-act=toggle-hidden]");
-        if (pop) pop.hidden = true;
-        if (chip) chip.setAttribute("aria-expanded", "false");
-      }
-    }, true);
+    if (!bindPanelOnce.docBound) {
+      bindPanelOnce.docBound = true;
+      document.addEventListener("pointerdown", function (e) {
+        const curPanel = state.host && state.host.shadowRoot && state.host.shadowRoot.querySelector(".panel");
+        if (!curPanel || curPanel.hidden) return;
+        const path = e.composedPath ? e.composedPath() : [];
+        const curFieldRoot = curPanel.querySelector("[data-role=field-mode]");
+        if (curFieldRoot && curFieldRoot.querySelector(".field-mode-menu") && !curFieldRoot.querySelector(".field-mode-menu").hidden && path.indexOf(curFieldRoot) === -1) {
+          __locusCtx.setFieldMenuOpen(false);
+        }
+        const curAnnotateRoot = curPanel.querySelector("[data-role=annotate-mode]");
+        if (curAnnotateRoot && curAnnotateRoot.querySelector(".field-mode-menu") && !curAnnotateRoot.querySelector(".field-mode-menu").hidden && path.indexOf(curAnnotateRoot) === -1) {
+          __locusCtx.setAnnotateMenuOpen(false);
+        }
+        const hiddenWrap = curPanel.querySelector("[data-role=hidden-wrap]");
+        if (hiddenWrap && state.hiddenOpen && path.indexOf(hiddenWrap) === -1) {
+          state.hiddenOpen = false;
+          const pop = hiddenWrap.querySelector("[data-role=hidden-pop]");
+          const chip = hiddenWrap.querySelector("[data-act=toggle-hidden]");
+          if (pop) pop.hidden = true;
+          if (chip) chip.setAttribute("aria-expanded", "false");
+        }
+      }, true);
+    }
     panel.addEventListener("keydown", function (e) {
       if (e.key !== "Escape" || !state.hiddenOpen) return;
       state.hiddenOpen = false;
@@ -1077,6 +1167,31 @@ function bindPanelOnce() {
           return;
         }
         if (act === "close") { __locusCtx.setPanel(false); return; }
+        if (act === "inspect") {
+          if (__locusCtx.setInspect) __locusCtx.setInspect(!state.inspectOn, { restorePanel: true });
+          return;
+        }
+        if (act === "copy-inspected-path" || act === "copy-inspected-name") {
+          const path = btn.getAttribute("data-path") || "";
+          const text = act === "copy-inspected-name" ? __locusCtx.leafName(path) : path;
+          if (!text) { __locusCtx.toast("没有可复制的字段"); return; }
+          __locusCtx.flashCopiedButton(btn);
+          copyText(text, act === "copy-inspected-name" ? "已复制字段名" : "已复制字段路径");
+          return;
+        }
+        if (act === "jump-inspected-json") {
+          if (state.collapsedSections.delete("response-body")) {
+            resetPanelDetailsCache();
+            renderPanel(false);
+          }
+          focusInspectedInPanel(true);
+          return;
+        }
+        if (act === "clear-inspected") {
+          state.inspectedField = null;
+          renderPanel(false);
+          return;
+        }
         if (act === "reload") {
           try { chrome.runtime.sendMessage({ type: "reload-extension" }, function () { void chrome.runtime.lastError; }); } catch (_) {}
           return;
@@ -1087,7 +1202,7 @@ function bindPanelOnce() {
         }
         if (act === "copy-url" || act === "copy-api") {
           const id = btn.getAttribute("data-id") || state.selectedId;
-          const rec = state.records.find(function (r) { return r.id === id; }) || null;
+          const rec = __locusCtx.recordById(id);
           if (!rec) { __locusCtx.toast("没有可复制的请求"); return; }
           const full = rec.url || "";
           const shown = displayUrl(full);
@@ -1098,7 +1213,7 @@ function bindPanelOnce() {
         if (act === "copy-params" || act === "copy-result") {
           if (btn.disabled) return;
           const id = btn.getAttribute("data-id") || state.selectedId;
-          const rec = state.records.find(function (r) { return r.id === id; }) || null;
+          const rec = __locusCtx.recordById(id);
           if (!rec) { __locusCtx.toast("没有可复制的请求"); return; }
           const text = act === "copy-params" ? __locusCtx.formatRequestParams(rec) : __locusCtx.formatResponseBody(rec);
           if (text == null || text === "") {
@@ -1124,13 +1239,13 @@ function bindPanelOnce() {
         if (act === "expand-result") {
           if (btn.disabled) return;
           const id = btn.getAttribute("data-id") || state.selectedId;
-          const rec = state.records.find(function (r) { return r.id === id; }) || null;
+          const rec = __locusCtx.recordById(id);
           if (!rec) { __locusCtx.toast("无响应结果"); return; }
           __locusCtx.openResponseModal(rec, btn);
           return;
         }
         if (act === "curl") {
-          const rec = state.records.find(function (r) { return r.id === state.selectedId; }) || filteredRecords()[0];
+          const rec = __locusCtx.recordById(state.selectedId) || filteredRecords()[0];
           if (rec) copyText(__locusCtx.toCurl(rec), "已复制 cURL"); else __locusCtx.toast("没有可复制的请求");
           return;
         }
@@ -1138,7 +1253,7 @@ function bindPanelOnce() {
         if (act === "clear") { __locusCtx.clearAll(); return; }
         if (act === "hide-endpoint") {
           const id = btn.getAttribute("data-id");
-          const rec = state.records.find(function (r) { return r.id === id; }) || null;
+          const rec = __locusCtx.recordById(id);
           if (rec) hideEndpoint(rec);
           return;
         }
@@ -1157,15 +1272,25 @@ function bindPanelOnce() {
         return;
       }
       if (srow && srow.dataset.endpoint) {
-        state.filters.q = "";
         state.view = "list";
         const ep = srow.dataset.endpoint;
         const method = srow.dataset.method;
-        const first = state.records.find(function (r) {
-          return r.method === method && __locusCtx.normalizeEndpoint(r.url) === ep;
-        });
-        if (first) __locusCtx.selectRequest(first.id, true);
-        else renderPanel(false);
+        let target = null;
+        for (let i = state.records.length - 1; i >= 0; i--) {
+          const r = state.records[i];
+          if (r.method === method && __locusCtx.normalizeEndpoint(r.url) === ep) {
+            target = r;
+            break;
+          }
+        }
+        if (target) {
+          if (__locusCtx.ensureRecordVisibleInFilters) __locusCtx.ensureRecordVisibleInFilters(target);
+          else state.filters.q = "";
+          __locusCtx.selectRequest(target.id, true);
+        } else {
+          state.filters.q = "";
+          renderPanel(false);
+        }
       }
     });
   }
@@ -1203,6 +1328,7 @@ function renderPanel(forceOpen) {
     });
     __locusCtx.syncAnnotateControl(panel);
     __locusCtx.syncFieldModeControl(panel);
+    if (__locusCtx.syncInspectControl) __locusCtx.syncInspectControl(panel);
 
     const search = __locusCtx.shadow().querySelector("[data-role=search]");
     const method = __locusCtx.shadow().querySelector("[data-role=method]");
@@ -1220,11 +1346,14 @@ function renderPanel(forceOpen) {
 
     if (!showStats) {
       if (!recs.length) {
+        const hasMethodOrStatus = !!(state.filters.method || state.filters.status);
         listEl.innerHTML = !state.records.length
           ? '<div class="empty"><strong>还没有请求</strong><p>与页面交互后，fetch 和 XHR 会列在这里。</p></div>'
           : query
             ? '<div class="empty"><strong>没有匹配的请求</strong><p>换个关键词，或清空搜索。</p></div>'
-            : '<div class="empty"><strong>没有超过该耗时的请求</strong><p>把最小耗时调低，或选「不限」。</p></div>';
+            : (minDurationMs() > 0 && !hasMethodOrStatus)
+              ? '<div class="empty"><strong>没有超过该耗时的请求</strong><p>把最小耗时调低，或选「不限」。</p></div>'
+              : '<div class="empty"><strong>没有符合筛选条件的请求</strong><p>放宽方法、状态或耗时条件后再试。</p></div>';
       } else {
         listEl.innerHTML = recs.map(function (r) {
           const sc = __locusCtx.statusClass(r.status, r.error);
@@ -1236,7 +1365,7 @@ function renderPanel(forceOpen) {
               searchSubHtml(r) +
               '<span class="meta">' +
                 '<span class="st ' + sc + '">' + __locusCtx.esc(r.error && !r.status ? "ERR" : String(r.status)) + "</span>" +
-                '<span class="dur" data-ms="' + __locusCtx.esc(String(Number(r.duration) || 0)) + '">' + __locusCtx.esc(LocusDuration.format(r.duration)) + "</span>" +
+                '<span class="dur" data-ms="' + __locusCtx.esc(String(Number(r.duration) || 0)) + '">' + __locusCtx.esc(__locusCtx.formatDuration(r.duration)) + "</span>" +
               "</span>" +
               '<button type="button" class="row-hide" data-act="hide-endpoint" data-id="' + __locusCtx.esc(r.id) + '" aria-label="不再显示此接口">不再显示</button>' +
             "</span></div>";
@@ -1245,7 +1374,11 @@ function renderPanel(forceOpen) {
       const selected = state.selectedId
         ? recs.find(function (r) { return r.id === state.selectedId; }) || null
         : null;
-      detailsEl.innerHTML = renderDetails(selected);
+      const nextSig = detailsSignature(selected);
+      if (forceOpen || nextSig !== lastDetailsSig || !detailsEl.firstChild) {
+        lastDetailsSig = nextSig;
+        detailsEl.innerHTML = renderDetails(selected);
+      }
     } else {
       const filtering = !!(state.filters.q || state.filters.method || state.filters.status || minDurationMs() > 0);
       const groups = groupStats(filtering ? recs : state.records.slice().reverse());
@@ -1272,6 +1405,43 @@ function renderPanel(forceOpen) {
     } catch (err) { __locusCtx.reportDebug("panel", err); }
   }
 
+function focusInspectedInPanel(scrollJsonIntoDetails) {
+    if (!isTop || !state.panelOpen) return;
+    requestAnimationFrame(function () {
+      const sh = state.host && state.host.shadowRoot;
+      if (!sh) return;
+      const selectedRow = sh.querySelector(".list .row.on");
+      if (selectedRow && selectedRow.scrollIntoView) {
+        try { selectedRow.scrollIntoView({ block: "nearest" }); } catch (_) {}
+      }
+      const details = sh.querySelector("[data-role=details]");
+      if (!details) return;
+      const jsonRow = details.querySelector('.code-row[data-inspected-row="1"]');
+      if (jsonRow) {
+        const container = jsonRow.closest(".code-lines");
+        if (container && container._locusFolded && container._locusFolded.size && jsonRow.dataset.ancestors) {
+          const ids = jsonRow.dataset.ancestors.split(",").filter(Boolean).map(Number);
+          let changed = false;
+          for (let i = 0; i < ids.length; i++) {
+            if (container._locusFolded.delete(ids[i])) changed = true;
+          }
+          if (changed) applyFoldStateToContainer(container, container._locusFolded);
+        }
+        try { jsonRow.scrollIntoView({ block: "center", inline: "nearest" }); } catch (_) {}
+        if (scrollJsonIntoDetails) {
+          jsonRow.classList.remove("inspected-pulse");
+          void jsonRow.offsetWidth;
+          jsonRow.classList.add("inspected-pulse");
+        }
+      } else if (!scrollJsonIntoDetails) {
+        const bar = details.querySelector("[data-role=inspected-bar]");
+        if (bar && bar.scrollIntoView) {
+          try { bar.scrollIntoView({ block: "nearest" }); } catch (_) {}
+        }
+      }
+    });
+  }
+
 function renderPanelSoft() {
     if (!isTop || !state.panelOpen) {
       __locusCtx.updateDebug();
@@ -1279,6 +1449,7 @@ function renderPanelSoft() {
     }
     renderPanel(false);
   }
+  __locusCtx.resetPanelDetailsCache = resetPanelDetailsCache;
   __locusCtx.minDurationMs = minDurationMs;
   __locusCtx.setMinDuration = setMinDuration;
   __locusCtx.passesDuration = passesDuration;
@@ -1335,6 +1506,7 @@ function renderPanelSoft() {
   __locusCtx.syncSplitMode = syncSplitMode;
   __locusCtx.applyPanelChrome = applyPanelChrome;
   __locusCtx.bindPanelOnce = bindPanelOnce;
+  __locusCtx.focusInspectedInPanel = focusInspectedInPanel;
   __locusCtx.renderPanel = renderPanel;
   __locusCtx.renderPanelSoft = renderPanelSoft;
 }

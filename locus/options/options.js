@@ -6,6 +6,7 @@
   var rulesApi = globalThis.LocusUrlRules;
   var state = rulesApi.normalize(null);
   var saveTimer = 0;
+  var lastSavedJson = "";
 
   var rulesEl = document.getElementById("rules");
   var emptyEl = document.getElementById("empty");
@@ -15,28 +16,38 @@
   var previewNote = document.getElementById("preview-note");
   var saveEl = document.getElementById("save-state");
   var shortcutEl = document.getElementById("panel-shortcut");
+  var inspectShortcutEl = document.getElementById("inspect-shortcut");
 
-  var EXAMPLE = "https://skcados-test.iktapp.com/adosadminfront/apis/dashboard/config/overview";
+  var EXAMPLE = "https://api.example.com/app/apis/dashboard/config/overview";
 
   async function refreshShortcut() {
     try {
       var commands = await chrome.commands.getAll();
       var panelCommand = commands.find(function (command) { return command.name === "_execute_action"; });
+      var inspectCommand = commands.find(function (command) { return command.name === "toggle-inspect"; });
       shortcutEl.textContent = panelCommand?.shortcut || "未设置";
+      if (inspectShortcutEl) inspectShortcutEl.textContent = inspectCommand?.shortcut || "未设置";
     } catch (err) {
       try { if (globalThis.LocusDebug) LocusDebug.error("options", err); } catch (_) {}
       shortcutEl.textContent = "无法读取";
+      if (inspectShortcutEl) inspectShortcutEl.textContent = "无法读取";
     }
+  }
+
+  function saveNow() {
+    clearTimeout(saveTimer);
+    saveTimer = 0;
+    var snapshot = rulesApi.normalize(state);
+    lastSavedJson = JSON.stringify(snapshot);
+    chrome.storage.sync.set({ urlRules: snapshot }, function () {
+      var err = chrome.runtime.lastError;
+      saveEl.textContent = err ? "保存失败：" + err.message : "已保存";
+    });
   }
 
   function persist() {
     clearTimeout(saveTimer);
-    saveTimer = setTimeout(function () {
-      chrome.storage.sync.set({ urlRules: state }, function () {
-        var err = chrome.runtime.lastError;
-        saveEl.textContent = err ? "保存失败：" + err.message : "已保存";
-      });
-    }, 120);
+    saveTimer = setTimeout(saveNow, 120);
   }
 
   function render() {
@@ -93,13 +104,13 @@
     patternWrap.appendChild(pattern);
 
     var hostLabel = document.createElement("label");
-    hostLabel.textContent = "仅这些域名（可空）";
+    hostLabel.textContent = "仅这些域名（逗号分隔，可空）";
     var host = document.createElement("input");
     host.type = "text";
     host.className = "rule-host";
     host.spellcheck = false;
     host.value = rule.host || "";
-    host.placeholder = "skcados-test.iktapp.com";
+    host.placeholder = "api.example.com, test.example.com";
     var hostWrap = document.createElement("div");
     hostWrap.appendChild(hostLabel);
     hostWrap.appendChild(host);
@@ -219,6 +230,9 @@
   document.getElementById("edit-shortcut").addEventListener("click", function () {
     chrome.tabs.create({ url: "chrome://extensions/shortcuts" });
   });
+  window.addEventListener("pagehide", function () {
+    if (saveTimer) saveNow();
+  });
   window.addEventListener("focus", refreshShortcut);
   document.addEventListener("visibilitychange", function () {
     if (!document.hidden) refreshShortcut();
@@ -226,7 +240,27 @@
   refreshShortcut();
 
   chrome.storage.sync.get("urlRules", function (data) {
+    var err = chrome.runtime.lastError;
+    if (err) {
+      try { if (globalThis.LocusDebug) LocusDebug.error("options-read", err); } catch (_) {}
+      saveEl.textContent = "读取设置失败：" + err.message;
+      render();
+      return;
+    }
     state = rulesApi.normalize(data && data.urlRules);
+    lastSavedJson = JSON.stringify(state);
     render();
   });
+
+  if (chrome.storage && chrome.storage.onChanged) {
+    chrome.storage.onChanged.addListener(function (changes, area) {
+      if (area !== "sync" || !changes.urlRules) return;
+      var incoming = rulesApi.normalize(changes.urlRules.newValue);
+      var incomingJson = JSON.stringify(incoming);
+      if (incomingJson === lastSavedJson) return;
+      lastSavedJson = incomingJson;
+      state = incoming;
+      render();
+    });
+  }
 })();

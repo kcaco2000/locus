@@ -17,42 +17,65 @@
     var maxBytes = opts.maxBytes || DEFAULT_MAX_BYTES;
     var now = typeof opts.now === "function" ? opts.now : function () { return Date.now(); };
     var tabs = new Map();
+    var totalBytes = 2;
 
     function touch(entry) {
       entry.updatedAt = now();
+    }
+
+    function entryOverhead(key) {
+      return key.length + 48;
     }
 
     function ensure(tabId) {
       var key = String(tabId);
       var entry = tabs.get(key);
       if (!entry) {
+        var baseBytes = entryOverhead(key);
         entry = {
           ids: [],
+          idSet: new Set(),
+          byteLen: baseBytes,
           ui: { annotateOn: false, panelOpen: false },
           updatedAt: now()
         };
         tabs.set(key, entry);
+        totalBytes += baseBytes;
       }
       return entry;
     }
 
+    function setEntryIds(key, entry, ids) {
+      var nextSet = new Set();
+      var nextBytes = entryOverhead(key);
+      for (var i = 0; i < ids.length; i++) {
+        nextSet.add(ids[i]);
+        nextBytes += ids[i].length + 4;
+      }
+      totalBytes += nextBytes - entry.byteLen;
+      entry.ids = ids;
+      entry.idSet = nextSet;
+      entry.byteLen = nextBytes;
+    }
+
     function trimIds(entry) {
       if (entry.ids.length > maxIds) {
-        entry.ids.splice(0, entry.ids.length - maxIds);
+        var dropped = entry.ids.splice(0, entry.ids.length - maxIds);
+        for (var i = 0; i < dropped.length; i++) {
+          entry.idSet.delete(dropped[i]);
+          var delta = dropped[i].length + 4;
+          entry.byteLen -= delta;
+          totalBytes -= delta;
+        }
       }
     }
 
     function bytes() {
-      var total = 2;
-      tabs.forEach(function (entry, key) {
-        total += key.length + 48;
-        for (var i = 0; i < entry.ids.length; i++) total += entry.ids[i].length + 4;
-      });
-      return total;
+      return totalBytes;
     }
 
     function evict() {
-      while (tabs.size > maxTabs || (tabs.size > 0 && bytes() > maxBytes)) {
+      while (tabs.size > maxTabs || (tabs.size > 0 && totalBytes > maxBytes)) {
         var oldestKey = null;
         var oldestAt = Infinity;
         tabs.forEach(function (entry, key) {
@@ -62,6 +85,8 @@
           }
         });
         if (oldestKey == null) break;
+        var removed = tabs.get(oldestKey);
+        if (removed) totalBytes -= removed.byteLen;
         tabs.delete(oldestKey);
       }
     }
@@ -70,18 +95,23 @@
       if (tabId == null || typeof id !== "string" || !id) return false;
       var entry = ensure(tabId);
       touch(entry);
-      if (entry.ids.indexOf(id) !== -1) {
+      if (entry.idSet.has(id)) {
         evict();
         return false;
       }
       entry.ids.push(id);
+      entry.idSet.add(id);
+      var delta = id.length + 4;
+      entry.byteLen += delta;
+      totalBytes += delta;
       trimIds(entry);
       evict();
       return true;
     }
 
     function drop(tabId, ids) {
-      var entry = tabs.get(String(tabId));
+      var key = String(tabId);
+      var entry = tabs.get(key);
       if (!entry || !ids || !ids.length) return false;
       var skip = Object.create(null);
       for (var i = 0; i < ids.length; i++) skip[ids[i]] = true;
@@ -92,22 +122,24 @@
         else next.push(entry.ids[j]);
       }
       if (!removed) return false;
-      entry.ids = next;
+      setEntryIds(key, entry, next);
       touch(entry);
       return true;
     }
 
     function clearRecords(tabId) {
+      var key = String(tabId);
       var entry = ensure(tabId);
-      entry.ids = [];
+      setEntryIds(key, entry, []);
       touch(entry);
       evict();
     }
 
     function resetTab(tabId) {
-      var entry = tabs.get(String(tabId));
+      var key = String(tabId);
+      var entry = tabs.get(key);
       if (!entry) return false;
-      entry.ids = [];
+      setEntryIds(key, entry, []);
       entry.ui = { annotateOn: false, panelOpen: false };
       touch(entry);
       evict();
@@ -115,7 +147,12 @@
     }
 
     function remove(tabId) {
-      tabs.delete(String(tabId));
+      var key = String(tabId);
+      var entry = tabs.get(key);
+      if (entry) {
+        totalBytes -= entry.byteLen;
+        tabs.delete(key);
+      }
     }
 
     function setUi(tabId, patch) {
@@ -140,6 +177,7 @@
 
     function applySummary(tabId, summary) {
       if (!summary || typeof summary !== "object") return;
+      var key = String(tabId);
       var entry = ensure(tabId);
       if (Array.isArray(summary.ids)) {
         var seen = Object.create(null);
@@ -150,8 +188,8 @@
           seen[id] = true;
           ids.push(id);
         }
-        entry.ids = ids;
-        trimIds(entry);
+        if (ids.length > maxIds) ids = ids.slice(ids.length - maxIds);
+        setEntryIds(key, entry, ids);
       }
       if (typeof summary.annotateOn === "boolean") entry.ui.annotateOn = summary.annotateOn;
       if (typeof summary.panelOpen === "boolean") entry.ui.panelOpen = summary.panelOpen;
@@ -173,6 +211,7 @@
 
     function hydrate(data) {
       tabs.clear();
+      totalBytes = 2;
       var source = data && data.tabs;
       if (!source || typeof source !== "object") return;
       Object.keys(source).forEach(function (key) {
@@ -188,20 +227,28 @@
           ids.push(id);
         }
         if (ids.length > maxIds) ids = ids.slice(ids.length - maxIds);
-        tabs.set(String(key), {
+        var k = String(key);
+        var idSet = new Set(ids);
+        var byteLen = entryOverhead(k);
+        for (var j = 0; j < ids.length; j++) byteLen += ids[j].length + 4;
+        tabs.set(k, {
           ids: ids,
+          idSet: idSet,
+          byteLen: byteLen,
           ui: {
             annotateOn: !!(raw.ui && raw.ui.annotateOn),
             panelOpen: !!(raw.ui && raw.ui.panelOpen)
           },
           updatedAt: Number(raw.updatedAt) || 0
         });
+        totalBytes += byteLen;
       });
       evict();
     }
 
     function clearMemory() {
       tabs.clear();
+      totalBytes = 2;
     }
 
     function tabIds() {

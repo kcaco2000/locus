@@ -8,9 +8,29 @@
   "use strict";
 
   var TYPES = { prefix: true, marker: true, regex: true };
+  var REGEX_CACHE_LIMIT = 128;
+  var regexCache = new Map();
 
   function uid() {
     return "rule-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 8);
+  }
+
+  function compileRegex(pattern) {
+    if (!pattern) return { re: null, error: "" };
+    var cached = regexCache.get(pattern);
+    if (cached) return cached;
+    var entry;
+    try {
+      entry = { re: new RegExp(pattern), error: "" };
+    } catch (err) {
+      entry = { re: null, error: "正则无效：" + (err && err.message ? err.message : String(err)) };
+    }
+    if (regexCache.size >= REGEX_CACHE_LIMIT) {
+      var firstKey = regexCache.keys().next().value;
+      regexCache.delete(firstKey);
+    }
+    regexCache.set(pattern, entry);
+    return entry;
   }
 
   function normalizeRule(raw) {
@@ -37,14 +57,7 @@
   }
 
   function regexError(pattern) {
-    if (!pattern) return "";
-    try {
-      // eslint-disable-next-line no-new
-      new RegExp(pattern);
-      return "";
-    } catch (err) {
-      return "正则无效：" + (err && err.message ? err.message : String(err));
-    }
+    return compileRegex(pattern).error;
   }
 
   function hostnameOf(url) {
@@ -65,12 +78,28 @@
     return text;
   }
 
+  function scopeHosts(scope) {
+    var raw = String(scope || "").trim();
+    if (!raw) return [];
+    var parts = raw.split(/[,，;\s]+/);
+    var out = [];
+    for (var i = 0; i < parts.length; i++) {
+      var h = scopeHost(parts[i]);
+      if (h) out.push(h);
+    }
+    return out;
+  }
+
   function hostOk(url, scope) {
-    var want = scopeHost(scope);
-    if (!want) return true;
+    var wants = scopeHosts(scope);
+    if (!wants.length) return true;
     var host = hostnameOf(url);
     if (!host) return false;
-    return host === want || host.slice(-(want.length + 1)) === "." + want;
+    for (var i = 0; i < wants.length; i++) {
+      var want = wants[i];
+      if (host === want || host.slice(-(want.length + 1)) === "." + want) return true;
+    }
+    return false;
   }
 
   function originalSearch(url) {
@@ -124,10 +153,10 @@
   }
 
   function regexRest(url, pattern) {
-    var err = regexError(pattern);
-    if (err) return { error: err };
     if (!pattern) return { error: "" };
-    var match = new RegExp(pattern).exec(url);
+    var compiled = compileRegex(pattern);
+    if (compiled.error) return { error: compiled.error };
+    var match = compiled.re.exec(url);
     if (!match) return { missed: true };
     if (match.groups) {
       var names = Object.keys(match.groups);
@@ -140,25 +169,30 @@
   }
 
   function applyOne(url, rule) {
-    if (!rule || rule.enabled === false) return { missed: true };
-    if (!hostOk(url, rule.host)) return { missed: true };
-    if (rule.type === "prefix") {
-      var pref = prefixRest(url, rule.pattern);
+    if (!rule || typeof rule !== "object" || rule.enabled === false) return { missed: true };
+    var host = rule.host == null ? "" : String(rule.host).trim();
+    if (!hostOk(url, host)) return { missed: true };
+    var type = TYPES[rule.type] ? rule.type : "marker";
+    var pattern = rule.pattern == null ? "" : String(rule.pattern);
+    if (type === "prefix") {
+      var pref = prefixRest(url, pattern);
       return pref == null ? { missed: true } : { value: pref };
     }
-    if (rule.type === "regex") return regexRest(url, rule.pattern);
-    var marked = markerRest(url, rule.pattern);
+    if (type === "regex") return regexRest(url, pattern);
+    var marked = markerRest(url, pattern);
     return marked == null ? { missed: true } : { value: marked };
   }
 
   function explain(url, settings) {
-    var cfg = normalize(settings);
+    var src = settings && typeof settings === "object" ? settings : {};
+    var keepQuery = src.keepQuery !== false;
+    var rules = Array.isArray(src.rules) ? src.rules : [];
     var problems = [];
     var text = url == null ? "" : String(url);
-    if (!text) return { result: "", matched: false, ruleId: "", problems: problems, keepQuery: cfg.keepQuery };
-    for (var i = 0; i < cfg.rules.length; i++) {
-      var rule = cfg.rules[i];
-      if (!rule.enabled) continue;
+    if (!text) return { result: "", matched: false, ruleId: "", problems: problems, keepQuery: keepQuery };
+    for (var i = 0; i < rules.length; i++) {
+      var rule = rules[i];
+      if (!rule || typeof rule !== "object" || rule.enabled === false) continue;
       var step = applyOne(text, rule);
       if (step.error) {
         problems.push(step.error);
@@ -166,14 +200,14 @@
       }
       if (step.missed) continue;
       return {
-        result: finalize(text, step.value, cfg.keepQuery),
+        result: finalize(text, step.value, keepQuery),
         matched: true,
-        ruleId: rule.id,
+        ruleId: String(rule.id || ""),
         problems: problems,
-        keepQuery: cfg.keepQuery
+        keepQuery: keepQuery
       };
     }
-    return { result: text, matched: false, ruleId: "", problems: problems, keepQuery: cfg.keepQuery };
+    return { result: text, matched: false, ruleId: "", problems: problems, keepQuery: keepQuery };
   }
 
   function apply(url, settings) {

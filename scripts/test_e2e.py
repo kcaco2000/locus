@@ -793,22 +793,22 @@ def exercise_detail_field_display(context, page, check):
     set_saved_field_mode(context, page, "card")
 
 
-EXAMPLE_URL = "https://skcados-test.iktapp.com/adosadminfront/apis/dashboard/config/overview"
+EXAMPLE_URL = "https://api.example.com/app/apis/dashboard/config/overview"
 
 
 def run_url_rule_unit_tests() -> None:
-    proc = subprocess.run(["node", str(ROOT / "scripts" / "test_url_rules.js")], text=True)
-    if proc.returncode != 0:
-        raise RuntimeError("url rule unit tests failed")
-    duration = subprocess.run(["node", str(ROOT / "scripts" / "test_duration.js")], text=True)
-    if duration.returncode != 0:
-        raise RuntimeError("duration unit tests failed")
-    response_view = subprocess.run(["node", str(ROOT / "scripts" / "test_response_view.js")], text=True)
-    if response_view.returncode != 0:
-        raise RuntimeError("response view unit tests failed")
-    detail_align = subprocess.run(["node", str(ROOT / "scripts" / "test_detail_align.js")], text=True)
-    if detail_align.returncode != 0:
-        raise RuntimeError("detail align unit tests failed")
+    for script in (
+        "test_url_rules.js",
+        "test_duration.js",
+        "test_response_view.js",
+        "test_detail_align.js",
+        "test_content_core.js",
+        "test_debug_log.js",
+        "test_tab_state.js",
+    ):
+        proc = subprocess.run(["node", str(ROOT / "scripts" / script)], text=True)
+        if proc.returncode != 0:
+            raise RuntimeError(f"unit test failed: {script}")
 
 
 def format_duration(ms) -> str:
@@ -1202,12 +1202,257 @@ def exercise_shortcut_settings(context, check) -> None:
     opt.goto(f"chrome-extension://{ext}/options/options.html", wait_until="domcontentloaded")
     opt.wait_for_function("() => document.querySelector('#panel-shortcut').textContent !== '读取中…'")
     shortcut = opt.locator("#panel-shortcut").inner_text()
+    inspect_shortcut = opt.locator("#inspect-shortcut").inner_text()
     check("settings_shows_default_panel_shortcut", shortcut.endswith("Y"), shortcut)
+    check("settings_shows_default_inspect_shortcut", inspect_shortcut.endswith("X"), inspect_shortcut)
     with context.expect_page() as shortcut_tab:
         opt.get_by_role("button", name="在 Chrome 中修改").click()
     shortcut_editor = shortcut_tab.value
     shortcut_editor.wait_for_url("chrome://extensions/shortcuts")
     check("settings_opens_chrome_shortcut_editor", True, shortcut_editor.url)
+
+
+def exercise_element_inspector(context, check) -> None:
+    page = context.new_page()
+    try:
+        allow_clipboard(context, page)
+        page.goto(BASE + "/", wait_until="domcontentloaded")
+        wait_host(page)
+        page.wait_for_function(
+            "() => Number(document.querySelector('locus-root')?.getAttribute('data-locus-mapped') || 0) >= 3",
+            timeout=12000,
+        )
+        time.sleep(0.6)
+
+        # Open panel and click inspect button -> panel hides temporarily, banner appears.
+        send_cmd(page, "set-panel", True)
+        page.locator("locus-root [data-act=inspect]").wait_for()
+        page.locator("locus-root [data-act=inspect]").click()
+        page.wait_for_function(
+            "() => document.querySelector('locus-root')?.getAttribute('data-locus-inspect') === '1'",
+            timeout=4000,
+        )
+        check(
+            "inspect_mode_hides_panel_and_shows_banner",
+            not page.locator("locus-root .panel").is_visible()
+            and page.locator("locus-root .inspect-banner").is_visible(),
+            "",
+        )
+
+        # Escape exits inspect mode and restores previously open panel.
+        page.keyboard.press("Escape")
+        page.wait_for_function(
+            "() => document.querySelector('locus-root')?.getAttribute('data-locus-inspect') === '0'",
+            timeout=4000,
+        )
+        check(
+            "inspect_escape_restores_panel",
+            page.locator("locus-root .panel").is_visible()
+            and not page.locator("locus-root .inspect-banner").is_visible(),
+            "",
+        )
+
+        # Apply a filter that hides /api/stats, then enter inspect via background command.
+        page.locator("locus-root [data-role=search]").fill("no-such-endpoint-xyz")
+        time.sleep(0.35)
+        extension_worker(context).evaluate(
+            """async (url) => {
+              const tabs = await chrome.tabs.query({});
+              const tab = tabs.find((item) => item.url === url);
+              if (tab) handleCommand('toggle-inspect', tab);
+            }""",
+            page.url,
+        )
+        page.wait_for_function(
+            "() => document.querySelector('locus-root')?.getAttribute('data-locus-inspect') === '1'",
+            timeout=4000,
+        )
+        check("inspect_command_activates", page.locator("locus-root .inspect-banner").is_visible(), "")
+
+        # Hover and click an unrelated button: preview says unmatched, click is intercepted (no side effect).
+        page.evaluate(
+            """() => {
+              window.__inspectProbeClicks = 0;
+              const btn = document.createElement('button');
+              btn.id = 'inspect-probe-btn';
+              btn.type = 'button';
+              btn.textContent = 'Probe';
+              btn.style.cssText = 'position:fixed;left:16px;bottom:16px;z-index:10;padding:6px 12px;';
+              btn.addEventListener('click', () => { window.__inspectProbeClicks++; });
+              document.body.appendChild(btn);
+            }"""
+        )
+        probe_box = page.locator("#inspect-probe-btn").bounding_box()
+        page.mouse.move(probe_box["x"] + probe_box["width"] / 2, probe_box["y"] + probe_box["height"] / 2)
+        time.sleep(0.2)
+        tip_unmatched = page.locator("locus-root .inspect-tip").inner_text()
+        check(
+            "inspect_hover_unmatched_shows_tip",
+            page.locator("locus-root .inspect-box.kind-none").is_visible() and "未关联" in tip_unmatched,
+            tip_unmatched,
+        )
+        page.mouse.click(probe_box["x"] + probe_box["width"] / 2, probe_box["y"] + probe_box["height"] / 2)
+        time.sleep(0.2)
+        probe_clicks = page.evaluate("() => window.__inspectProbeClicks")
+        check(
+            "inspect_blocks_native_click_and_stays_active",
+            probe_clicks == 0
+            and page.locator("locus-root").get_attribute("data-locus-inspect") == "1",
+            f"clicks={probe_clicks}",
+        )
+
+        # Hover a matched numeric stat field -> shows field preview; click locates request + field + JSON line.
+        stat_target = page.evaluate(
+            """() => {
+              const debug = JSON.parse(document.querySelector('locus-root').getAttribute('data-locus-debug') || '[]');
+              const stats = debug.find((d) => (d.path || '').indexOf('/api/stats') !== -1);
+              const field = stats && stats.fields && stats.fields[0];
+              if (!field || !field.selector) return null;
+              const el = document.querySelector(field.selector);
+              if (!el) return null;
+              el.scrollIntoView({ block: 'center' });
+              const r = el.getBoundingClientRect();
+              return { path: field.path, x: r.left + r.width / 2, y: r.top + r.height / 2 };
+            }"""
+        )
+        check("inspect_found_stat_target", bool(stat_target), str(stat_target))
+        if stat_target:
+            page.mouse.move(stat_target["x"], stat_target["y"])
+            time.sleep(0.25)
+            tip_field = page.locator("locus-root .inspect-tip").inner_text()
+            check(
+                "inspect_hover_field_preview",
+                page.locator("locus-root .inspect-box.kind-field").is_visible()
+                and stat_target["path"] in tip_field
+                and "字段命中" in tip_field,
+                tip_field,
+            )
+            page.screenshot(path=str(SHOT / "inspect-hover.png"), full_page=False)
+            page.mouse.click(stat_target["x"], stat_target["y"])
+            page.wait_for_function(
+                "() => document.querySelector('locus-root')?.getAttribute('data-locus-inspect') === '0' && document.querySelector('locus-root')?.getAttribute('data-locus-panel') === '1'",
+                timeout=4000,
+            )
+            time.sleep(0.3)
+            bar_text = page.locator("locus-root [data-role=inspected-bar]").inner_text()
+            details_urls = " ".join(page.locator("locus-root .details .full-url").all_inner_texts())
+            check(
+                "inspect_click_locates_request_and_field_bar",
+                stat_target["path"] in bar_text
+                and "/stats" in details_urls
+                and page.locator("locus-root [data-role=inspected-bar]").is_visible(),
+                f"bar={bar_text!r} urls={details_urls!r}",
+            )
+            check(
+                "inspect_highlights_field_row_and_json_line",
+                page.locator("locus-root tr[data-inspected-field='1']").count() >= 1
+                and page.locator("locus-root .details .code-row[data-inspected-row='1']").count() == 1,
+                "",
+            )
+            page.screenshot(path=str(SHOT / "inspect-located.png"), full_page=False)
+            page.locator("locus-root [data-act=copy-inspected-path]").click()
+            time.sleep(0.2)
+            copied_path = read_clipboard(page)
+            check("inspect_copy_path", copied_path == stat_target["path"], copied_path)
+
+            page.locator("locus-root [data-act=expand-result]").click()
+            page.locator("locus-root .res-modal").wait_for()
+            check(
+                "inspect_highlights_json_in_modal",
+                page.locator("locus-root .res-modal .code-row[data-inspected-row='1']").count() == 1,
+                "",
+            )
+            page.keyboard.press("Escape")
+            time.sleep(0.15)
+
+            page.locator("locus-root [data-act=clear-inspected]").click()
+            time.sleep(0.15)
+            check(
+                "inspect_clear_marker",
+                page.locator("locus-root [data-role=inspected-bar]").count() == 0
+                and page.locator("locus-root .details .code-row[data-inspected-row='1']").count() == 0,
+                "",
+            )
+
+        # Enter inspect and pick a region area without a specific field hit (e.g. avatar inside #users).
+        send_cmd(page, "set-inspect", True)
+        page.wait_for_function(
+            "() => document.querySelector('locus-root')?.getAttribute('data-locus-inspect') === '1'",
+            timeout=4000,
+        )
+        region_pt = page.evaluate(
+            """() => {
+              const el = document.querySelector('#users .avatar, #users');
+              if (!el) return null;
+              el.scrollIntoView({ block: 'center' });
+              const r = el.getBoundingClientRect();
+              return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+            }"""
+        )
+        if region_pt:
+            page.mouse.move(region_pt["x"], region_pt["y"])
+            time.sleep(0.25)
+            tip_region = page.locator("locus-root .inspect-tip").inner_text()
+            check(
+                "inspect_hover_region_preview",
+                ("区域命中" in tip_region or "字段命中" in tip_region) and "/users" in tip_region,
+                tip_region,
+            )
+            page.mouse.click(region_pt["x"], region_pt["y"])
+            page.wait_for_function(
+                "() => document.querySelector('locus-root')?.getAttribute('data-locus-inspect') === '0' && document.querySelector('locus-root')?.getAttribute('data-locus-panel') === '1'",
+                timeout=4000,
+            )
+            users_urls = " ".join(page.locator("locus-root .details .full-url").all_inner_texts())
+            check(
+                "inspect_click_region_selects_request",
+                "/users" in users_urls,
+                users_urls,
+            )
+
+        # Column mode + inspect on a table header <th> must resolve cleanly without throwing.
+        table_page = context.new_page()
+        table_errors = []
+        table_page.on("pageerror", lambda exc: table_errors.append(str(exc)))
+        try:
+            table_page.goto(BASE + "/table.html", wait_until="domcontentloaded")
+            wait_host(table_page)
+            table_page.wait_for_function("() => window.__tableLoaded === true", timeout=15000)
+            set_saved_field_mode(context, table_page, "column")
+            table_page.wait_for_function(
+                "() => document.querySelectorAll('locus-root').length && document.querySelector('locus-root').shadowRoot.querySelectorAll('.field-column-label').length >= 3",
+                timeout=8000,
+            )
+            send_cmd(table_page, "set-inspect", True)
+            table_page.wait_for_function(
+                "() => document.querySelector('locus-root')?.getAttribute('data-locus-inspect') === '1'",
+                timeout=4000,
+            )
+            th_pt = table_page.evaluate(
+                """() => {
+                  const ths = Array.from(document.querySelectorAll('#group-head tr:last-child th'));
+                  const th = ths.find((el) => (el.textContent || '').includes('出生日期')) || ths[0];
+                  if (!th) return null;
+                  th.scrollIntoView({ block: 'center', inline: 'center' });
+                  const r = th.getBoundingClientRect();
+                  return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+                }"""
+            )
+            check("inspect_found_column_th", bool(th_pt), str(th_pt))
+            if th_pt:
+                table_page.mouse.move(th_pt["x"], th_pt["y"])
+                time.sleep(0.25)
+                tip_th = table_page.locator("locus-root .inspect-tip").inner_text()
+                check(
+                    "inspect_column_header_no_error",
+                    len(table_errors) == 0 and "列头字段" in tip_th and "birthday" in tip_th,
+                    f"errors={table_errors} tip={tip_th!r}",
+                )
+        finally:
+            set_saved_field_mode(context, table_page, "off")
+            table_page.close()
+    finally:
+        page.close()
 
 
 def exercise_url_rules(context, check) -> None:
@@ -1225,12 +1470,12 @@ def exercise_url_rules(context, check) -> None:
     print("wrote", SHOT / "url-rules.png")
 
     opt.locator(".rule-type").select_option("prefix")
-    opt.locator(".rule-pattern").fill("https://skcados-test.iktapp.com/adosadminfront/apis")
+    opt.locator(".rule-pattern").fill("https://api.example.com/app/apis")
     wait_preview(opt, "/dashboard/config/overview")
     check("rules_prefix_preview", opt.locator("#preview-output").inner_text() == "/dashboard/config/overview", "")
 
     opt.locator(".rule-type").select_option("regex")
-    opt.locator(".rule-pattern").fill("https://[^/]+/adosadminfront/apis(/dashboard/config/overview)")
+    opt.locator(".rule-pattern").fill("https://[^/]+/app/apis(/dashboard/config/overview)")
     wait_preview(opt, "/dashboard/config/overview")
     check("rules_regex_preview", opt.locator("#preview-output").inner_text() == "/dashboard/config/overview", "")
 
@@ -1544,7 +1789,7 @@ def main() -> int:
             page.locator("locus-root [data-role=version]").wait_for()
             check(
                 "panel_footer_version",
-                page.locator("locus-root [data-role=version]").inner_text().strip() == "版本 1.19.0",
+                page.locator("locus-root [data-role=version]").inner_text().strip() == "版本 1.20.0",
                 page.locator("locus-root [data-role=version]").inner_text(),
             )
             check(
@@ -3163,6 +3408,7 @@ def main() -> int:
             from test_region_accuracy import exercise_region_accuracy
             exercise_region_accuracy(context, check)
             exercise_shortcut_settings(context, check)
+            exercise_element_inspector(context, check)
             context.close()
     finally:
         server.terminate()

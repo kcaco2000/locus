@@ -25,6 +25,9 @@ function activeModalModel() {
     if (modalState.viewMode === "formatted" && modalState.info.isJson && modalState.jsonModel) {
       return modalState.jsonModel;
     }
+    if (!modalState.rawModel && globalThis.LocusResponseView) {
+      modalState.rawModel = globalThis.LocusResponseView.buildPlainLines(modalState.info.rawText);
+    }
     return modalState.rawModel;
   }
 
@@ -126,12 +129,18 @@ function renderModalCode(scrollToActive) {
     const model = activeModalModel();
     if (!codeEl || !model) return;
     const enableFold = modalCanFold();
+    const highlightPath = (
+      state.inspectedField &&
+      modalState.record &&
+      state.inspectedField.recordId === modalState.record.id
+    ) ? state.inspectedField.path : "";
     const rendered = viewApi.renderLinesHtml(model, {
       showLineNumbers: true,
       enableFold: enableFold,
       foldedIds: enableFold ? modalState.foldedIds : null,
       query: modalState.query,
-      activeMatchIndex: modalState.activeMatch
+      activeMatchIndex: modalState.activeMatch,
+      highlightPath: highlightPath
     });
     modalState.matches = rendered.matches;
     modalState.activeMatch = rendered.activeMatchIndex >= 0 ? rendered.activeMatchIndex : 0;
@@ -140,6 +149,11 @@ function renderModalCode(scrollToActive) {
     syncModalToolbarAndFooter();
     if (scrollToActive && modalState.matches.length) {
       revealMatchInModal(modalState.activeMatch);
+    } else if (!modalState.query && rendered.inspectedLineIndex >= 0) {
+      const inspectedRow = codeEl.querySelector('.code-row[data-inspected-row="1"]');
+      if (inspectedRow && inspectedRow.scrollIntoView) {
+        inspectedRow.scrollIntoView({ block: "center", inline: "nearest" });
+      }
     }
   }
 
@@ -183,7 +197,7 @@ function responseModalSkeleton(rec, info) {
               "<h2>响应体</h2>" +
               '<span class="chip ' + __locusCtx.esc((rec.method || "").toLowerCase()) + '">' + __locusCtx.esc(rec.method || "GET") + "</span>" +
               '<span class="chip ' + sc + '">' + __locusCtx.esc(statusText) + "</span>" +
-              '<span class="res-modal-stats">' + __locusCtx.esc(String(rec.duration || 0)) + " ms · " + __locusCtx.esc(__locusCtx.byteSize(__locusCtx.responseBytes(rec))) + "</span>" +
+              '<span class="res-modal-stats">' + __locusCtx.esc(__locusCtx.formatDuration(rec.duration)) + " · " + __locusCtx.esc(__locusCtx.byteSize(__locusCtx.responseBytes(rec))) + "</span>" +
             "</div>" +
             '<div class="res-modal-url" title="' + __locusCtx.esc(full) + '">' + __locusCtx.esc(shown) + "</div>" +
           "</div>" +
@@ -301,7 +315,7 @@ function bindResponseModalOnce() {
       }
       if (act === "modal-copy-result") {
         const rec = modalState.record;
-        const text = rec ? __locusCtx.formatResponseBody(rec) : "";
+        const text = (modalState.info && modalState.info.formattedText) || (rec ? __locusCtx.formatResponseBody(rec) : "");
         if (!text) { __locusCtx.toast("无响应结果"); return; }
         flashCopiedButton(btn);
         __locusCtx.copyText(text, "已复制请求结果");
@@ -362,24 +376,28 @@ function bindResponseModalOnce() {
       }
     });
 
-    document.addEventListener("keydown", function (e) {
-      if (!modalState.open) return;
-      if (e.key === "Escape") {
-        e.preventDefault();
-        e.stopPropagation();
-        closeResponseModal(true);
-        return;
-      }
-      if ((e.metaKey || e.ctrlKey) && !e.altKey && (e.key === "f" || e.key === "F")) {
-        const search = backdrop.querySelector("[data-role=modal-search]");
-        if (search) {
+    if (!bindResponseModalOnce.docBound) {
+      bindResponseModalOnce.docBound = true;
+      document.addEventListener("keydown", function (e) {
+        if (!modalState.open) return;
+        if (e.key === "Escape") {
           e.preventDefault();
           e.stopPropagation();
-          search.focus();
-          search.select();
+          closeResponseModal(true);
+          return;
         }
-      }
-    }, true);
+        if ((e.metaKey || e.ctrlKey) && !e.altKey && (e.key === "f" || e.key === "F")) {
+          const curBackdrop = state.host && state.host.shadowRoot && state.host.shadowRoot.querySelector(".res-modal-backdrop");
+          const search = curBackdrop && curBackdrop.querySelector("[data-role=modal-search]");
+          if (search) {
+            e.preventDefault();
+            e.stopPropagation();
+            search.focus();
+            search.select();
+          }
+        }
+      }, true);
+    }
   }
 
 function openResponseModal(rec, triggerEl) {
@@ -404,7 +422,7 @@ function openResponseModal(rec, triggerEl) {
     modalState.record = rec;
     modalState.info = info;
     modalState.jsonModel = info.isJson ? viewApi.buildJsonLines(info.parsed) : null;
-    modalState.rawModel = viewApi.buildPlainLines(info.rawText);
+    modalState.rawModel = info.isJson ? null : viewApi.buildPlainLines(info.rawText);
     modalState.viewMode = info.isJson ? "formatted" : "raw";
     modalState.wrap = true;
     modalState.query = "";

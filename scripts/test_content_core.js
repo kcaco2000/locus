@@ -49,5 +49,35 @@ const posted = ctx.formatRequestParams({
 });
 assert("json request params", posted === '{\n  "n": 1\n}', posted);
 
+const formCurl = ctx.toCurl({
+  url: "http://x.test/upload",
+  method: "POST",
+  requestBodyKind: "form",
+  requestHeaders: { "Content-Type": "multipart/form-data; boundary=abc", Authorization: "Bearer tok" },
+  requestBody: '{"name":"alice","tag":["a","b"]}'
+});
+assert(
+  "multipart curl uses -F and drops boundary content-type",
+  formCurl.indexOf("-F 'name=alice'") !== -1 &&
+  formCurl.indexOf("-F 'tag=a'") !== -1 &&
+  formCurl.indexOf("-F 'tag=b'") !== -1 &&
+  formCurl.indexOf("multipart/form-data") === -1,
+  formCurl
+);
+
+assert("cssEscapeId handles leading digit", ctx.cssEscapeId("123abc") === "\\31 23abc", ctx.cssEscapeId("123abc"));
+assert("leafName strips array indices", ctx.leafName("data.records[0].totalScore") === "totalScore", ctx.leafName("data.records[0].totalScore"));
+
+const sampleRec = { id: "r1", responseBody: '{"ok":true}', responseHeaders: { "Content-Type": "application/json" } };
+ctx.state.records.push(sampleRec);
+ctx.rebuildRecordIndex();
+assert("recordById finds indexed record", ctx.recordById("r1") === sampleRec);
+const p1 = ctx.parsedRecordJson(sampleRec);
+const p2 = ctx.parsedRecordJson(sampleRec);
+assert("parsedRecordJson caches parsed object", p1 && p1.ok === true && p1 === p2);
+sampleRec.responseBody = '{"ok":false}';
+const p3 = ctx.parsedRecordJson(sampleRec);
+assert("parsedRecordJson invalidates on body change", p3 && p3.ok === false && p3 !== p1);
+
 if (process.exitCode) process.exit(process.exitCode);
 console.log("content core checks passed");

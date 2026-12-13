@@ -29,12 +29,15 @@ function fieldPathsFor(id) {
 function findFieldHit(el) {
     let n = el;
     let textHit = null;
+    const byEl = __locusCtx.fieldHitsByEl;
     for (let depth = 0; n && n.nodeType === 1 && depth < 5; depth++) {
-      for (let i = 0; i < state.fieldHits.length; i++) {
-        const h = state.fieldHits[i];
-        if (h.el !== n) continue;
-        if (h.numeric) return h;
-        if (!textHit) textHit = h;
+      const list = byEl ? byEl.get(n) : null;
+      if (list) {
+        for (let i = 0; i < list.length; i++) {
+          const h = list[i];
+          if (h.numeric) return h;
+          if (!textHit) textHit = h;
+        }
       }
       n = n.parentElement;
     }
@@ -130,7 +133,9 @@ function columnPath(path) {
     return path.replace(/\[\d+\]/g, "[]");
   }
 
-function headerTextRect(header) {
+function headerTextRect(header, cache) {
+    if (cache && cache.has(header)) return cache.get(header);
+    let result = null;
     try {
       const walker = document.createTreeWalker(header, NodeFilter.SHOW_TEXT, {
         acceptNode: function (node) {
@@ -140,41 +145,51 @@ function headerTextRect(header) {
       const nodes = [];
       let t;
       while ((t = walker.nextNode()) && nodes.length < 8) nodes.push(t);
-      if (!nodes.length) return header.getBoundingClientRect();
-      if (nodes.length === 1) {
+      if (!nodes.length) {
+        result = header.getBoundingClientRect();
+      } else if (nodes.length === 1) {
         const text = nodes[0];
         const range = document.createRange();
         range.selectNodeContents(text);
         const box = range.getBoundingClientRect();
-        if (!(box.width || box.height)) return header.getBoundingClientRect();
-        const parent = text.parentElement || header;
-        const style = getComputedStyle(parent);
-        const fontSize = parseFloat(style.fontSize) || 14;
-        let width = box.width;
-        try {
-          const canvas = headerTextRect.canvas || (headerTextRect.canvas = document.createElement("canvas"));
-          const ctx = canvas.getContext("2d");
-          ctx.font = style.font;
-          width = ctx.measureText(text.nodeValue.replace(/\s+/g, " ").trim()).width;
-        } catch (_) {}
-        const glyphHeight = Math.min(box.height, fontSize * 1.35);
-        const mid = (box.top + box.bottom) / 2;
-        return new DOMRect(box.left, mid - glyphHeight / 2, Math.min(box.width, width), glyphHeight);
+        if (!(box.width || box.height)) {
+          result = header.getBoundingClientRect();
+        } else {
+          const parent = text.parentElement || header;
+          const style = getComputedStyle(parent);
+          const fontSize = parseFloat(style.fontSize) || 14;
+          let width = box.width;
+          try {
+            const canvas = headerTextRect.canvas || (headerTextRect.canvas = document.createElement("canvas"));
+            const ctx = canvas.getContext("2d");
+            ctx.font = style.font;
+            width = ctx.measureText(text.nodeValue.replace(/\s+/g, " ").trim()).width;
+          } catch (_) {}
+          const glyphHeight = Math.min(box.height, fontSize * 1.35);
+          const mid = (box.top + box.bottom) / 2;
+          result = new DOMRect(box.left, mid - glyphHeight / 2, Math.min(box.width, width), glyphHeight);
+        }
+      } else {
+        let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
+        for (let i = 0; i < nodes.length; i++) {
+          const range = document.createRange();
+          range.selectNodeContents(nodes[i]);
+          const b = range.getBoundingClientRect();
+          if (!(b.width || b.height)) continue;
+          if (b.left < left) left = b.left;
+          if (b.top < top) top = b.top;
+          if (b.right > right) right = b.right;
+          if (b.bottom > bottom) bottom = b.bottom;
+        }
+        result = (left < right && top < bottom)
+          ? new DOMRect(left, top, right - left, bottom - top)
+          : header.getBoundingClientRect();
       }
-      let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
-      for (let i = 0; i < nodes.length; i++) {
-        const range = document.createRange();
-        range.selectNodeContents(nodes[i]);
-        const b = range.getBoundingClientRect();
-        if (!(b.width || b.height)) continue;
-        if (b.left < left) left = b.left;
-        if (b.top < top) top = b.top;
-        if (b.right > right) right = b.right;
-        if (b.bottom > bottom) bottom = b.bottom;
-      }
-      if (left < right && top < bottom) return new DOMRect(left, top, right - left, bottom - top);
-    } catch (_) {}
-    return header.getBoundingClientRect();
+    } catch (_) {
+      result = header.getBoundingClientRect();
+    }
+    if (cache) cache.set(header, result);
+    return result;
   }
 
 function refreshRowHeaders() {
@@ -352,12 +367,7 @@ function refreshColumns() {
   }
 
 function leafName(path) {
-    const parts = String(path || "").split(".");
-    for (let i = parts.length - 1; i >= 0; i--) {
-      const bare = parts[i].replace(/\[\d*\]/g, "");
-      if (bare) return bare;
-    }
-    return "";
+    return __locusCtx.leafName(path);
   }
 
 function restoreHeaderPad(header) {
@@ -399,8 +409,8 @@ function ensureHeaderPad(header) {
     return true;
   }
 
-function labelFitsBeside(header, path) {
-    const text = headerTextRect(header);
+function labelFitsBeside(header, path, textCache) {
+    const text = headerTextRect(header, textCache);
     const cell = header.getBoundingClientRect();
     const room = cell.right - 4 - (text.right + 6);
     const needed = Math.min(cell.width - 8, leafName(path).length * 6.8 + 10);
@@ -499,7 +509,7 @@ function headerCovered(header, fixedPanels) {
   }
 
 function appendFieldLabel(fragment, header, path, selected, place) {
-    const text = headerTextRect(header);
+    const text = headerTextRect(header, place.textCache);
     const cell = header.getBoundingClientRect();
     const table = place.table ? place.table.getBoundingClientRect() : null;
     const leaf = leafName(path);
@@ -552,21 +562,21 @@ function rectsOverlapTight(a, b) {
     return overlapW > 1 && overlapH > 1;
   }
 
-function detailContentRect(el, hit) {
+function detailContentRect(el, hit, textCache) {
     if (!el || !el.isConnected) return new DOMRect(0, 0, 0, 0);
     if (hit && (hit.matchedRating != null || hit.control)) return el.getBoundingClientRect();
-    return headerTextRect(el);
+    return headerTextRect(el, textCache);
   }
 
-function collectDetailObstacles(view) {
+function collectDetailObstacles(view, textCache) {
     const list = [];
     for (const entry of view.entries.values()) {
       if (entry.labelEl && !entry.inline && entry.labelEl.isConnected) {
-        const lr = headerTextRect(entry.labelEl);
+        const lr = headerTextRect(entry.labelEl, textCache);
         if (lr.width > 1 && lr.height > 1) list.push(lr);
       }
       if (entry.cell && entry.cell.isConnected) {
-        const vr = detailContentRect(entry.cell, entry.hit);
+        const vr = detailContentRect(entry.cell, entry.hit, textCache);
         if (vr.width > 1 && vr.height > 1) list.push(vr);
       }
     }
@@ -614,10 +624,10 @@ function appendDetailFieldLabel(fragment, labelAnchor, entry, selected, ctx) {
     if (rootRect.width < 24 || rootRect.height < LABEL_H) return null;
 
     const valRect = entry.cell.getBoundingClientRect();
-    const valText = detailContentRect(entry.cell, entry.hit);
+    const valText = detailContentRect(entry.cell, entry.hit, ctx.textCache);
     const hasLabel = !!(entry.labelEl && !entry.inline && entry.labelEl.isConnected);
     const lblRect = hasLabel ? entry.labelEl.getBoundingClientRect() : null;
-    const lblText = hasLabel ? headerTextRect(entry.labelEl) : null;
+    const lblText = hasLabel ? headerTextRect(entry.labelEl, ctx.textCache) : null;
 
     function fitBox(left, top, maxRight) {
       const lo = Math.max(clip.left + 1, rootRect.left + 1);
@@ -736,6 +746,7 @@ function drawColumns() {
     const layer = __locusCtx.shadow().querySelector(".field-columns");
     const fragment = document.createDocumentFragment();
     const placed = [];
+    const textCache = new Map();
     const selectedColumn = __locusCtx.activeColumn?.column;
     for (const view of new Set(columnViews.values())) {
       if (!view.root.isConnected || !rectsIntersect(view.root.getBoundingClientRect(), viewport)) continue;
@@ -766,19 +777,20 @@ function drawColumns() {
         if (!view.fixedPanels.length && sourceHeaderVisible(column.path, header)) continue;
         const selected = selectedColumn === column;
         if (selected) appendColumnHighlight(fragment, rect, "header");
-        appendFieldLabel(fragment, header, column.path, selected, { beside: false, table: view.root, placed: placed });
+        appendFieldLabel(fragment, header, column.path, selected, { beside: false, table: view.root, placed: placed, textCache: textCache });
       }
     }
     for (const view of rowHeaderViews.values()) {
       if (!view.root.isConnected || !rectsIntersect(view.root.getBoundingClientRect(), viewport)) continue;
       for (const [header, column] of view.headers) {
         if (!header.isConnected || headerCovered(header, [])) continue;
-        const text = headerTextRect(header);
+        const text = headerTextRect(header, textCache);
         if (text.width < 2 || text.height < 2) continue;
         appendFieldLabel(fragment, header, column.path, selectedColumn === column, {
-          beside: labelFitsBeside(header, column.path),
+          beside: labelFitsBeside(header, column.path, textCache),
           table: view.root,
-          placed: placed
+          placed: placed,
+          textCache: textCache
         });
       }
     }
@@ -787,7 +799,7 @@ function drawColumns() {
       const rootRect = view.root.getBoundingClientRect();
       if (!rectsIntersect(rootRect, viewport)) continue;
       const clip = fieldClip(view.root, viewport);
-      const obstacles = collectDetailObstacles(view);
+      const obstacles = collectDetailObstacles(view, textCache);
       for (const [anchorEl, entry] of view.entries) {
         if (!anchorEl.isConnected || !entry.cell.isConnected) continue;
         const selected = selectedColumn === entry;
@@ -799,7 +811,8 @@ function drawColumns() {
           rootRect: rootRect,
           clip: clip,
           obstacles: obstacles,
-          placed: placed
+          placed: placed,
+          textCache: textCache
         });
       }
     }
@@ -932,7 +945,7 @@ function showColumn(anchor, match = columnAt(anchor)) {
     closeColumn();
     closeFieldCard();
     __locusCtx.hideTooltip();
-    const record = state.records.find(function (item) { return item.id === match.column.recordId; });
+    const record = __locusCtx.recordById(match.column.recordId);
     if (!record) return;
     const status = document.createElement("div");
     status.className = "field-column-status";
@@ -1085,7 +1098,9 @@ function labelElements() {
   }
 
 function labelAtPoint(x, y) {
+    if (state.fieldMode !== "column") return null;
     const labels = labelElements();
+    if (!labels.length) return null;
     for (let i = labels.length - 1; i >= 0; i--) {
       const rect = labels[i].getBoundingClientRect();
       if (x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom) return labels[i];
@@ -1100,6 +1115,7 @@ function labelAtPoint(x, y) {
   }
 
 function labelFromEvent(e) {
+    if (state.fieldMode !== "column") return null;
     const fromPath = __locusCtx.eventFieldLabel(e);
     if (fromPath) return fromPath;
     if (e.clientX == null || e.clientY == null) return null;
@@ -1170,7 +1186,7 @@ function openFieldCard(anchor, hit, value) {
       return;
     }
     closeFieldCard();
-    const record = state.records.find(function (r) { return r.id === hit.recordId; });
+    const record = __locusCtx.recordById(hit.recordId);
     if (!record) return;
 
     __locusCtx.hideTooltip();
@@ -1229,6 +1245,7 @@ function setFieldHoverTracking(on) {
     let lastX = null;
     let lastY = null;
     function trackFieldPointer(e) {
+      if (state.inspectOn) return;
       if (e.type === "pointerover" && e.clientX === lastX && e.clientY === lastY) return;
       lastX = e.clientX;
       lastY = e.clientY;
@@ -1276,8 +1293,42 @@ function setFieldHoverTracking(on) {
       }
       scheduleFieldCardClose();
     }
-    document.addEventListener("pointerover", trackFieldPointer, options);
-    document.addEventListener("pointermove", trackFieldPointer, options);
+    let moveRaf = 0;
+    let pendingMoveEvent = null;
+    function cancelMoveRaf() {
+      if (moveRaf) {
+        cancelAnimationFrame(moveRaf);
+        moveRaf = 0;
+      }
+      pendingMoveEvent = null;
+    }
+    __locusCtx.fieldHoverSignals.signal.addEventListener("abort", cancelMoveRaf, { once: true });
+    function onPointerOver(e) {
+      cancelMoveRaf();
+      trackFieldPointer(e);
+    }
+    function onPointerMove(e) {
+      if (state.inspectOn || !displayHits.size || e.pointerType === "touch") return;
+      const path = e.composedPath ? e.composedPath() : [];
+      pendingMoveEvent = {
+        type: e.type,
+        clientX: e.clientX,
+        clientY: e.clientY,
+        pointerType: e.pointerType,
+        target: e.target,
+        composedPath: function () { return path; }
+      };
+      if (!moveRaf) {
+        moveRaf = requestAnimationFrame(function () {
+          moveRaf = 0;
+          const ev = pendingMoveEvent;
+          pendingMoveEvent = null;
+          if (ev && __locusCtx.fieldHoverSignals) trackFieldPointer(ev);
+        });
+      }
+    }
+    document.addEventListener("pointerover", onPointerOver, options);
+    document.addEventListener("pointermove", onPointerMove, options);
     document.addEventListener("pointerout", function (e) {
       if (!e.relatedTarget) {
         scheduleFieldCardClose();
@@ -1338,7 +1389,6 @@ function bindLabelCopy() {
   __locusCtx.headerTextRect = headerTextRect;
   __locusCtx.refreshRowHeaders = refreshRowHeaders;
   __locusCtx.refreshColumns = refreshColumns;
-  __locusCtx.leafName = leafName;
   __locusCtx.restoreHeaderPad = restoreHeaderPad;
   __locusCtx.restoreHeaderPads = restoreHeaderPads;
   __locusCtx.ensureHeaderPad = ensureHeaderPad;

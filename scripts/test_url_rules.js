@@ -2,7 +2,7 @@
 "use strict";
 
 const rules = require("../locus/src/url-rules.js");
-const EXAMPLE = "https://skcados-test.iktapp.com/adosadminfront/apis/dashboard/config/overview";
+const EXAMPLE = "https://api.example.com/app/apis/dashboard/config/overview";
 const WITH_QUERY = EXAMPLE + "?tab=live&n=2";
 
 function assert(name, cond, detail) {
@@ -29,7 +29,7 @@ const prefix = rules.explain(EXAMPLE, {
     id: "p",
     enabled: true,
     type: "prefix",
-    pattern: "https://skcados-test.iktapp.com/adosadminfront/apis",
+    pattern: "https://api.example.com/app/apis",
     host: ""
   }]
 });
@@ -37,7 +37,7 @@ assert("full prefix", prefix.result === "/dashboard/config/overview", prefix.res
 
 const pathPrefix = rules.explain(EXAMPLE, {
   keepQuery: true,
-  rules: [{ id: "pp", enabled: true, type: "prefix", pattern: "/adosadminfront/apis", host: "" }]
+  rules: [{ id: "pp", enabled: true, type: "prefix", pattern: "/app/apis", host: "" }]
 });
 assert("path prefix", pathPrefix.result === "/dashboard/config/overview", pathPrefix.result);
 
@@ -47,7 +47,7 @@ const regex = rules.explain(EXAMPLE, {
     id: "r",
     enabled: true,
     type: "regex",
-    pattern: "https://[^/]+/adosadminfront/apis(/dashboard/config/overview)",
+    pattern: "https://[^/]+/app/apis(/dashboard/config/overview)",
     host: ""
   }]
 });
@@ -59,7 +59,7 @@ const named = rules.explain(EXAMPLE, {
     id: "n",
     enabled: true,
     type: "regex",
-    pattern: "https://[^/]+/adosadminfront/apis(?<path>/dashboard/config/[^?#]*)",
+    pattern: "https://[^/]+/app/apis(?<path>/dashboard/config/[^?#]*)",
     host: ""
   }]
 });
@@ -74,7 +74,7 @@ assert("regex error text", rules.regexError("(").indexOf("正则无效") === 0, 
 
 const noGroup = rules.explain(EXAMPLE, {
   keepQuery: true,
-  rules: [{ id: "g", enabled: true, type: "regex", pattern: "https://skcados-test", host: "" }]
+  rules: [{ id: "g", enabled: true, type: "regex", pattern: "https://api\\.example", host: "" }]
 });
 assert("regex without group does not win", noGroup.result === EXAMPLE && noGroup.problems.length === 1, JSON.stringify(noGroup));
 
@@ -110,9 +110,27 @@ assert("host scope skips other domains", hostMiss.matched === false, JSON.string
 
 const hostHit = rules.explain(EXAMPLE, {
   keepQuery: true,
-  rules: [{ id: "h2", enabled: true, type: "marker", pattern: "/apis", host: "skcados-test.iktapp.com" }]
+  rules: [{ id: "h2", enabled: true, type: "marker", pattern: "/apis", host: "api.example.com" }]
 });
 assert("host scope matches", hostHit.result === "/dashboard/config/overview", hostHit.result);
+
+const multiHostHit = rules.explain(EXAMPLE, {
+  keepQuery: true,
+  rules: [{ id: "h3", enabled: true, type: "marker", pattern: "/apis", host: "127.0.0.1, api.example.com" }]
+});
+assert("multi-host scope comma matches", multiHostHit.result === "/dashboard/config/overview", multiHostHit.result);
+
+const multiHostCn = rules.explain(EXAMPLE, {
+  keepQuery: true,
+  rules: [{ id: "h4", enabled: true, type: "marker", pattern: "/apis", host: "foo.test，*.example.com" }]
+});
+assert("multi-host scope wildcard matches", multiHostCn.result === "/dashboard/config/overview", multiHostCn.result);
+
+const multiHostMiss = rules.explain(EXAMPLE, {
+  keepQuery: true,
+  rules: [{ id: "h5", enabled: true, type: "marker", pattern: "/apis", host: "foo.test, bar.test" }]
+});
+assert("multi-host scope skips unmatched", multiHostMiss.matched === false, JSON.stringify(multiHostMiss));
 
 const queryKept = rules.explain(WITH_QUERY, {
   keepQuery: true,

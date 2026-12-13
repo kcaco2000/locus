@@ -8,7 +8,6 @@ function createContext() {
 const MAX_RECORDS = 500;
 const TIMING_WINDOW_MS = 1500;
 const MAX_SCAN_NODES = 8000;
-const MAX_VALUES = 80;
 const HOST_TAG = "locus-root";
 const isTop = window === window.top;
 const LocusFieldMode = globalThis.LocusFieldMode;
@@ -38,12 +37,14 @@ const SKIP_TAGS = new Set([
     "SCRIPT", "STYLE", "NOSCRIPT", "TEMPLATE", "HEAD", "META", "LINK",
     "LOCUS-ROOT"
   ]);
-const ATTRS = ["src", "href", "title", "value", "alt", "placeholder", "aria-label"];
 const state = {
     records: [],
     mappings: new Map(),
     annotateOn: false,
     panelOpen: false,
+    inspectOn: false,
+    inspectRestorePanel: false,
+    inspectedField: null,
     fieldMode: LocusFieldMode.DEFAULT,
     fieldHits: [],
     urlRules: { keepQuery: true, rules: [] },
@@ -60,6 +61,10 @@ const state = {
     uiBound: false
   };
 const fieldMatchCache = new Map();
+const recordsById = new Map();
+const recordCache = new WeakMap();
+let fieldHitsByEl = new WeakMap();
+let fieldHitsByLabel = new WeakMap();
 let matchedNodes = new Map();
 let hasFullSnapshot = false;
 let lastSnapshotCapped = false;
@@ -101,7 +106,7 @@ let labelCopiedAt = { leaf: "", time: 0 };
 let posRaf = 0;
 let searchTimer = null;
 let hiddenWriteSeq = 0;
-const modalState = {
+  const modalState = {
     open: false,
     bound: false,
     record: null,
@@ -121,7 +126,6 @@ const modalState = {
   __ctx.MAX_RECORDS = MAX_RECORDS;
   __ctx.TIMING_WINDOW_MS = TIMING_WINDOW_MS;
   __ctx.MAX_SCAN_NODES = MAX_SCAN_NODES;
-  __ctx.MAX_VALUES = MAX_VALUES;
   __ctx.HOST_TAG = HOST_TAG;
   __ctx.isTop = isTop;
   __ctx.LocusFieldMode = LocusFieldMode;
@@ -129,9 +133,12 @@ const modalState = {
   __ctx.STOP_WORDS = STOP_WORDS;
   __ctx.BLOCK_TAGS = BLOCK_TAGS;
   __ctx.SKIP_TAGS = SKIP_TAGS;
-  __ctx.ATTRS = ATTRS;
   __ctx.state = state;
   __ctx.fieldMatchCache = fieldMatchCache;
+  __ctx.recordsById = recordsById;
+  __ctx.recordCache = recordCache;
+  __ctx.fieldHitsByEl = fieldHitsByEl;
+  __ctx.fieldHitsByLabel = fieldHitsByLabel;
   __ctx.matchedNodes = matchedNodes;
   __ctx.hasFullSnapshot = hasFullSnapshot;
   __ctx.lastSnapshotCapped = lastSnapshotCapped;
@@ -175,32 +182,12 @@ const modalState = {
   return __ctx;
 }
 function installCore(__locusCtx) {
-  const MAX_RECORDS = __locusCtx.MAX_RECORDS;
-  const TIMING_WINDOW_MS = __locusCtx.TIMING_WINDOW_MS;
-  const MAX_SCAN_NODES = __locusCtx.MAX_SCAN_NODES;
-  const MAX_VALUES = __locusCtx.MAX_VALUES;
   const HOST_TAG = __locusCtx.HOST_TAG;
-  const isTop = __locusCtx.isTop;
-  const LocusFieldMode = __locusCtx.LocusFieldMode;
   const PALETTE = __locusCtx.PALETTE;
-  const STOP_WORDS = __locusCtx.STOP_WORDS;
-  const BLOCK_TAGS = __locusCtx.BLOCK_TAGS;
-  const SKIP_TAGS = __locusCtx.SKIP_TAGS;
-  const ATTRS = __locusCtx.ATTRS;
   const state = __locusCtx.state;
-  const fieldMatchCache = __locusCtx.fieldMatchCache;
-  const rematchStats = __locusCtx.rematchStats;
-  const MAX_INCREMENTAL_ROOTS = __locusCtx.MAX_INCREMENTAL_ROOTS;
-  const VIS_STYLE_PROPS = __locusCtx.VIS_STYLE_PROPS;
-  const CLASS_CHECK_LIMIT = __locusCtx.CLASS_CHECK_LIMIT;
-  const pendingClassTargets = __locusCtx.pendingClassTargets;
-  const displayHits = __locusCtx.displayHits;
-  const columnViews = __locusCtx.columnViews;
-  const rowHeaderViews = __locusCtx.rowHeaderViews;
-  const headerPads = __locusCtx.headerPads;
-  const LABEL_H = __locusCtx.LABEL_H;
-  const LABEL_PAD = __locusCtx.LABEL_PAD;
-  const modalState = __locusCtx.modalState;
+  const recordsById = __locusCtx.recordsById;
+  const recordCache = __locusCtx.recordCache;
+
 function reportDebug(scope, err) {
     try {
       if (globalThis.LocusDebug) LocusDebug.error(scope, err);
@@ -210,6 +197,99 @@ function reportDebug(scope, err) {
 
 function bumpRecordsVersion() {
     __locusCtx.recordsVersion++;
+  }
+
+function rebuildRecordIndex() {
+    recordsById.clear();
+    for (let i = 0; i < state.records.length; i++) {
+      const rec = state.records[i];
+      if (rec && rec.id) recordsById.set(rec.id, rec);
+    }
+  }
+
+function recordById(id) {
+    if (!id) return null;
+    const hit = recordsById.get(id);
+    if (hit) return hit;
+    for (let i = state.records.length - 1; i >= 0; i--) {
+      if (state.records[i] && state.records[i].id === id) {
+        recordsById.set(id, state.records[i]);
+        return state.records[i];
+      }
+    }
+    return null;
+  }
+
+function getRecordCache(rec) {
+    if (!rec || typeof rec !== "object") return null;
+    let entry = recordCache.get(rec);
+    if (!entry || entry.body !== rec.responseBody) {
+      entry = {
+        body: rec.responseBody,
+        jsonParsed: false,
+        jsonValue: null,
+        fields: null,
+        recordArrays: null,
+        objectScopes: null,
+        searchQ: null,
+        searchHit: undefined
+      };
+      recordCache.set(rec, entry);
+    }
+    return entry;
+  }
+
+function parsedRecordJson(rec) {
+    const cache = getRecordCache(rec);
+    if (!cache) return null;
+    if (!cache.jsonParsed) {
+      cache.jsonParsed = true;
+      const body = rec.responseBody;
+      if (typeof body === "string" && body) {
+        const ct = headerValue(rec.responseHeaders, "content-type").toLowerCase();
+        if (ct.indexOf("json") !== -1 || /^\s*[{[]/.test(body)) {
+          try { cache.jsonValue = JSON.parse(body); } catch (_) { cache.jsonValue = null; }
+        }
+      }
+    }
+    return cache.jsonValue;
+  }
+
+function rebuildFieldHitIndex() {
+    const byEl = new WeakMap();
+    const byLabel = new WeakMap();
+    for (let i = 0; i < state.fieldHits.length; i++) {
+      const h = state.fieldHits[i];
+      if (!h) continue;
+      if (h.el) {
+        let list = byEl.get(h.el);
+        if (!list) { list = []; byEl.set(h.el, list); }
+        list.push(h);
+      }
+      if (h.labelEl) {
+        let list = byLabel.get(h.labelEl);
+        if (!list) { list = []; byLabel.set(h.labelEl, list); }
+        list.push(h);
+      }
+    }
+    __locusCtx.fieldHitsByEl = byEl;
+    __locusCtx.fieldHitsByLabel = byLabel;
+  }
+
+function formatDuration(ms) {
+    if (globalThis.LocusDuration && typeof globalThis.LocusDuration.format === "function") {
+      return globalThis.LocusDuration.format(ms);
+    }
+    return String(ms || 0) + " ms";
+  }
+
+function leafName(path) {
+    const parts = String(path || "").split(".");
+    for (let i = parts.length - 1; i >= 0; i--) {
+      const bare = parts[i].replace(/\[\d*\]/g, "");
+      if (bare) return bare;
+    }
+    return "";
   }
 
 function colorFor(id) {
@@ -303,14 +383,30 @@ function isVisible(el) {
   }
 
 function toCurl(rec) {
-    let cmd = "curl '" + String(rec.url).replace(/'/g, "'\\''") + "'";
+    const quote = function (s) { return "'" + String(s).replace(/'/g, "'\\''") + "'"; };
+    let cmd = "curl " + quote(rec.url);
     if (rec.method && rec.method !== "GET") cmd += " -X " + rec.method;
     const headers = rec.requestHeaders || {};
+    const ct = headerValue(headers, "content-type");
+    const isForm = rec.requestBodyKind === "form" || /multipart\/form-data/i.test(ct);
+    const formFields = isForm && rec.requestBody ? parseMaybeJson(rec.requestBody) : null;
+    const emitMultipart = !!(formFields && typeof formFields === "object" && !Array.isArray(formFields));
     Object.keys(headers).forEach(function (k) {
       if (/^content-length$/i.test(k)) return;
-      cmd += " -H '" + k.replace(/'/g, "'\\''") + ": " + String(headers[k]).replace(/'/g, "'\\''") + "'";
+      if (emitMultipart && /^content-type$/i.test(k)) return;
+      cmd += " -H " + quote(k + ": " + String(headers[k]));
     });
-    if (rec.requestBody) cmd += " --data-raw '" + String(rec.requestBody).replace(/'/g, "'\\''") + "'";
+    if (emitMultipart) {
+      Object.keys(formFields).forEach(function (k) {
+        const val = formFields[k];
+        const list = Array.isArray(val) ? val : [val];
+        for (let i = 0; i < list.length; i++) {
+          cmd += " -F " + quote(k + "=" + String(list[i]));
+        }
+      });
+    } else if (rec.requestBody) {
+      cmd += " --data-raw " + quote(rec.requestBody);
+    }
     return cmd;
   }
 
@@ -413,7 +509,10 @@ function formatResponseBody(rec) {
   }
 
 function cssEscapeId(value) {
-    return String(value).replace(/([^a-zA-Z0-9_-])/g, function (ch) { return "\\" + ch; });
+    const str = String(value);
+    if (typeof CSS !== "undefined" && typeof CSS.escape === "function") return CSS.escape(str);
+    return str.replace(/([^a-zA-Z0-9_-])/g, function (ch) { return "\\" + ch; })
+      .replace(/^(\d)/, function (_m, d) { return "\\3" + d + " "; });
   }
 
 function cssPath(el) {
@@ -450,6 +549,13 @@ function cssPath(el) {
   }
   __locusCtx.reportDebug = reportDebug;
   __locusCtx.bumpRecordsVersion = bumpRecordsVersion;
+  __locusCtx.rebuildRecordIndex = rebuildRecordIndex;
+  __locusCtx.recordById = recordById;
+  __locusCtx.getRecordCache = getRecordCache;
+  __locusCtx.parsedRecordJson = parsedRecordJson;
+  __locusCtx.rebuildFieldHitIndex = rebuildFieldHitIndex;
+  __locusCtx.formatDuration = formatDuration;
+  __locusCtx.leafName = leafName;
   __locusCtx.colorFor = colorFor;
   __locusCtx.esc = esc;
   __locusCtx.urlPath = urlPath;

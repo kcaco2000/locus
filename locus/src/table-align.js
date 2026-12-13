@@ -628,10 +628,34 @@
       return found;
     }
 
-    function scoreTableRow(row, item, arrayPath, index) {
+    function recordArraysFor(record) {
+      const cache = __locusCtx.getRecordCache ? __locusCtx.getRecordCache(record) : null;
+      if (cache && cache.recordArrays !== null) return cache.recordArrays;
+      const data = __locusCtx.parsedRecordJson ? __locusCtx.parsedRecordJson(record) : null;
+      const arrays = [];
+      if (data && typeof data === "object") findRecordArrays(data, "", arrays, 0);
+      if (cache) cache.recordArrays = arrays;
+      return arrays;
+    }
+
+    function recordScopesFor(record) {
+      const cache = __locusCtx.getRecordCache ? __locusCtx.getRecordCache(record) : null;
+      if (cache && cache.objectScopes !== null) return cache.objectScopes;
+      const data = __locusCtx.parsedRecordJson ? __locusCtx.parsedRecordJson(record) : null;
+      const scopes = (data && typeof data === "object") ? extractObjectScopes(data) : [];
+      if (cache) cache.objectScopes = scopes;
+      return scopes;
+    }
+
+    function rowCellInfos(row) {
       const cells = row.querySelectorAll("td");
-      const infos = [];
-      for (let i = 0; i < cells.length; i++) infos.push(cellParts(cells[i]));
+      const infos = new Array(cells.length);
+      for (let i = 0; i < cells.length; i++) infos[i] = cellParts(cells[i]);
+      return infos;
+    }
+
+    function scoreTableRow(rowOrInfos, item, arrayPath, index) {
+      const infos = Array.isArray(rowOrInfos) ? rowOrInfos : rowCellInfos(rowOrInfos);
       const keys = Object.keys(item);
       let strong = 0;
       const used = new Set();
@@ -673,27 +697,39 @@
       return { strong: strong, hits: hits };
     }
 
+    function buildTableSnapshots(tables) {
+      const snapshots = [];
+      for (let t = 0; t < tables.length; t++) {
+        const table = tables[t];
+        if (__locusCtx.isTooLarge(table) || __locusCtx.isOurNode(table)) continue;
+        const rows = mainTableRows(table);
+        if (!rows.length) continue;
+        const rowInfos = new Array(rows.length);
+        for (let r = 0; r < rows.length; r++) rowInfos[r] = rowCellInfos(rows[r]);
+        snapshots.push({ table: table, rows: rows, rowInfos: rowInfos });
+      }
+      return snapshots;
+    }
+
     function alignRecord(record, precomputedTables) {
-      const tables = precomputedTables || tablesOnPage();
-      if (!tables.length) return null;
-      let data = null;
-      try { data = JSON.parse(record.responseBody || ""); } catch (_) { data = null; }
-      if (!data) return null;
-      const arrays = [];
-      findRecordArrays(data, "", arrays, 0);
+      const snapshots = Array.isArray(precomputedTables) && precomputedTables.length && precomputedTables[0] && precomputedTables[0].rowInfos
+        ? precomputedTables
+        : buildTableSnapshots(precomputedTables || tablesOnPage());
+      if (!snapshots.length) return null;
+      const arrays = recordArraysFor(record);
       if (!arrays.length) return null;
       let best = null;
       for (let a = 0; a < arrays.length; a++) {
         const arr = arrays[a];
-        for (let t = 0; t < tables.length; t++) {
-          const table = tables[t];
-          if (__locusCtx.isTooLarge(table) || __locusCtx.isOurNode(table)) continue;
-          const rows = mainTableRows(table);
+        for (let t = 0; t < snapshots.length; t++) {
+          const snap = snapshots[t];
+          const table = snap.table;
+          const rowInfos = snap.rowInfos;
           const ranked = [];
-          for (let r = 0; r < rows.length; r++) {
+          for (let r = 0; r < rowInfos.length; r++) {
             let top = null;
             for (let i = 0; i < arr.items.length; i++) {
-              const scored = scoreTableRow(rows[r], arr.items[i], arr.path, i);
+              const scored = scoreTableRow(rowInfos[r], arr.items[i], arr.path, i);
               if (scored.strong >= 2 && (!top || scored.strong > top.strong)) {
                 top = { row: r, index: i, strong: scored.strong, hits: scored.hits };
               }
@@ -759,25 +795,6 @@
       for (let i = 0; i < claim.hits.length; i++) {
         const h = claim.hits[i];
         state.fieldHits.push({ ...h, recordId: record.id });
-      }
-    }
-
-    function flattenObjectLeaves(node, path, out, depth) {
-      if (node == null || depth > 6) return;
-      if (typeof node !== "object") {
-        if (path) out.push({ path: path, value: node });
-        return;
-      }
-      if (Array.isArray(node)) {
-        if (node.length === 1 && node[0] && typeof node[0] === "object" && !Array.isArray(node[0])) {
-          flattenObjectLeaves(node[0], path + "[0]", out, depth + 1);
-        }
-        return;
-      }
-      const keys = Object.keys(node);
-      for (let i = 0; i < keys.length; i++) {
-        const key = keys[i];
-        flattenObjectLeaves(node[key], path ? path + "." + key : key, out, depth + 1);
       }
     }
 
@@ -973,21 +990,20 @@
       };
     }
 
-    function scoreKeyValue(rows, record) {
-      let data = null;
-      try { data = JSON.parse(record.responseBody || ""); } catch (_) { data = null; }
-      if (!data || typeof data !== "object") return null;
-      const scopes = extractObjectScopes(data);
+    function scoreKeyValue(rowsOrSlots, record, precomputedScopes) {
+      const scopes = precomputedScopes || recordScopesFor(record);
       if (!scopes.length) return null;
-      const slots = rows.map(function (row) {
-        return {
-          kind: "kv",
-          labelEl: row.header,
-          labelText: cleanLabelText(row.header.innerText || row.header.textContent || ""),
-          valueEl: row.value,
-          parts: cellParts(row.value)
-        };
-      });
+      const slots = rowsOrSlots.length && rowsOrSlots[0].kind === "kv"
+        ? rowsOrSlots
+        : rowsOrSlots.map(function (row) {
+            return {
+              kind: "kv",
+              labelEl: row.header,
+              labelText: cleanLabelText(row.header.innerText || row.header.textContent || ""),
+              valueEl: row.value,
+              parts: cellParts(row.value)
+            };
+          });
       let best = null;
       for (let i = 0; i < scopes.length; i++) {
         const scored = scoreSlotsAgainstScope(slots, scopes[i]);
@@ -1003,7 +1019,9 @@
       return best;
     }
 
-    function alignKeyValueTables(fieldsOnly, claimedTables) {
+    function alignKeyValueTables(fieldsOnly, claimedTables, recordScopes) {
+      const scopesList = recordScopes || collectRecordScopes();
+      if (!scopesList.length) return;
       const tables = document.querySelectorAll("table");
       for (let t = 0; t < tables.length; t++) {
         const table = tables[t];
@@ -1012,10 +1030,20 @@
         if (claimedTables && claimedTables.some(function (ct) { return __locusCtx.overlaps(ct, table); })) continue;
         const rows = keyValueRows(table);
         if (!rows.length) continue;
+        const slots = rows.map(function (row) {
+          return {
+            kind: "kv",
+            labelEl: row.header,
+            labelText: cleanLabelText(row.header.innerText || row.header.textContent || ""),
+            valueEl: row.value,
+            parts: cellParts(row.value)
+          };
+        });
         let best = null;
-        for (let i = 0; i < state.records.length; i++) {
-          const record = state.records[i];
-          const scored = scoreKeyValue(rows, record);
+        for (let i = 0; i < scopesList.length; i++) {
+          const item = scopesList[i];
+          const record = item.record;
+          const scored = scoreKeyValue(slots, record, item.scopes);
           if (!scored) continue;
           if (!best ||
               scored.strong > best.strong ||
@@ -1052,21 +1080,27 @@
       return len;
     }
 
-    function isShortLabelElement(el) {
-      if (!el || el.nodeType !== 1 || __locusCtx.isOurNode(el)) return false;
-      if (/^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE|SVG|IMG|INPUT|TEXTAREA|SELECT|BUTTON|TABLE|UL|OL|FORM|HEADER|FOOTER|NAV|H1|H2|H3|H4|H5|H6)$/.test(el.tagName)) return false;
-      if (!__locusCtx.isVisible(el)) return false;
-      if (el.querySelector && el.querySelector("table, form, input, textarea, select")) return false;
+    function shortLabelText(el) {
+      if (!el || el.nodeType !== 1 || __locusCtx.isOurNode(el)) return "";
+      if (/^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE|SVG|IMG|INPUT|TEXTAREA|SELECT|BUTTON|TABLE|UL|OL|FORM|HEADER|FOOTER|NAV|H1|H2|H3|H4|H5|H6)$/.test(el.tagName)) return "";
+      if (!__locusCtx.isVisible(el)) return "";
+      if (el.querySelector && el.querySelector("table, form, input, textarea, select")) return "";
       let text = "";
       try { text = (el.innerText || "").replace(/\s+/g, " ").trim(); } catch (_) {}
-      if (!text || text.length > 26 || text.indexOf("\n") !== -1) return false;
-      if (/^[*＊]+$/.test(text)) return false;
-      return true;
+      if (!text || text.length > 26 || text.indexOf("\n") !== -1) return "";
+      if (/^[*＊]+$/.test(text)) return "";
+      return text;
     }
 
-    function hasColonSuffix(el) {
-      let text = "";
-      try { text = (el.innerText || "").replace(/\s+/g, " ").trim(); } catch (_) {}
+    function isShortLabelElement(el) {
+      return !!shortLabelText(el);
+    }
+
+    function hasColonSuffix(el, precomputedText) {
+      let text = precomputedText != null ? precomputedText : "";
+      if (precomputedText == null) {
+        try { text = (el.innerText || "").replace(/\s+/g, " ").trim(); } catch (_) {}
+      }
       if (/[:：]$/.test(text) && cleanLabelText(text).length >= 1) return true;
       try {
         const after = getComputedStyle(el, "::after").content;
@@ -1205,7 +1239,8 @@
         if (usedLabels.has(el) || usedValues.has(el)) continue;
         if (el.tagName === "TABLE" || el.tagName === "THEAD" || el.tagName === "TBODY" || el.tagName === "TR" || el.tagName === "TH" || el.tagName === "TD") continue;
 
-        if (isShortLabelElement(el) && hasColonSuffix(el)) {
+        const labelRaw = shortLabelText(el);
+        if (labelRaw && hasColonSuffix(el, labelRaw)) {
           const sib = nextVisibleSibling(el);
           if (sib && !usedValues.has(sib) && !hasColonSuffix(sib) && isVisuallyAdjacent(el, sib) && hasReadableValue(sib)) {
             register(el, sib, el.parentElement);
@@ -1436,7 +1471,20 @@
       }
     }
 
-    function alignDetailSections(fieldsOnly, claimedTables) {
+    function collectRecordScopes() {
+      const recordScopes = [];
+      for (let i = 0; i < state.records.length; i++) {
+        const rec = state.records[i];
+        const scopes = recordScopesFor(rec);
+        if (scopes.length) recordScopes.push({ record: rec, scopes: scopes });
+      }
+      return recordScopes;
+    }
+
+    function alignDetailSections(fieldsOnly, claimedTables, precomputedRecordScopes) {
+      const recordScopes = precomputedRecordScopes || collectRecordScopes();
+      if (!recordScopes.length) return;
+
       const pairs = collectKeyValuePairs(claimedTables);
       const byBox = new Map();
       for (let i = 0; i < pairs.length; i++) {
@@ -1491,18 +1539,6 @@
       });
 
       if (!candidates.length) return;
-
-      // Pre-parse JSON scopes once per record
-      const recordScopes = [];
-      for (let i = 0; i < state.records.length; i++) {
-        const rec = state.records[i];
-        let data = null;
-        try { data = JSON.parse(rec.responseBody || ""); } catch (_) { data = null; }
-        if (!data || typeof data !== "object") continue;
-        const scopes = extractObjectScopes(data);
-        if (scopes.length) recordScopes.push({ record: rec, scopes: scopes });
-      }
-      if (!recordScopes.length) return;
 
       const allBoxes = candidates.map(function (c) { return c.box; });
       const claims = [];
@@ -1562,13 +1598,17 @@
 
     function reconcileTables(fieldsOnly = false) {
       state.fieldHits = state.fieldHits.filter(function (h) { return h.el && h.el.isConnected; });
+      if (!state.records.length) return;
       const tables = tablesOnPage();
       const claims = [];
       const claimedTables = [];
       if (tables.length) {
-        for (let i = 0; i < state.records.length; i++) {
-          const claim = alignRecord(state.records[i], tables);
-          if (claim) claims.push(claim);
+        const snapshots = buildTableSnapshots(tables);
+        if (snapshots.length) {
+          for (let i = 0; i < state.records.length; i++) {
+            const claim = alignRecord(state.records[i], snapshots);
+            if (claim) claims.push(claim);
+          }
         }
       }
       const used = new Set();
@@ -1595,8 +1635,10 @@
           dropInsideTable(state.records[r].id, winner.table, fieldsOnly);
         }
       }
-      alignKeyValueTables(fieldsOnly, claimedTables);
-      alignDetailSections(fieldsOnly, claimedTables);
+      const recordScopes = collectRecordScopes();
+      if (!recordScopes.length) return;
+      alignKeyValueTables(fieldsOnly, claimedTables, recordScopes);
+      alignDetailSections(fieldsOnly, claimedTables, recordScopes);
     }
 
     __locusCtx.lowInfoValue = lowInfoValue;
@@ -1620,7 +1662,6 @@
     __locusCtx.dropInsideTable = dropInsideTable;
     __locusCtx.applyTableClaim = applyTableClaim;
     __locusCtx.reconcileTables = reconcileTables;
-    __locusCtx.flattenObjectLeaves = flattenObjectLeaves;
     __locusCtx.keyValueRows = keyValueRows;
     __locusCtx.scoreKeyValue = scoreKeyValue;
     __locusCtx.alignKeyValueTables = alignKeyValueTables;
