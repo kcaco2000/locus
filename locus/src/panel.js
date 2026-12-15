@@ -46,6 +46,17 @@ function setMinDuration(ms, opts) {
     __locusCtx.updateDebug();
   }
 
+function sortMode() {
+    if (state.sort === "slow" || state.sort === "fast") return state.sort;
+    return "new";
+  }
+
+function durationMs(record) {
+    const n = Number(record && record.duration);
+    if (!isFinite(n) || n < 0) return 0;
+    return n;
+  }
+
 function passesDuration(record) {
     const min = minDurationMs();
     if (!min) return true;
@@ -297,7 +308,7 @@ function filteredRecords() {
     const q = queryText();
     const method = state.filters.method;
     const status = state.filters.status;
-    return state.records.filter(function (r) {
+    const rows = state.records.filter(function (r) {
       if (method && r.method !== method) return false;
       const sc = __locusCtx.statusClass(r.status, r.error);
       if (status === "2xx" && sc !== "s2") return false;
@@ -310,6 +321,15 @@ function filteredRecords() {
       if (cheapSearchBlob(r).indexOf(q) !== -1) return true;
       return !!responseSearchHit(r, q);
     }).slice().reverse();
+    const mode = sortMode();
+    if (mode === "new") return rows;
+    rows.sort(function (a, b) {
+      const av = durationMs(a);
+      const bv = durationMs(b);
+      if (av === bv) return 0;
+      return mode === "slow" ? bv - av : av - bv;
+    });
+    return rows;
   }
 
 function groupStats(recs) {
@@ -328,6 +348,18 @@ function groupStats(recs) {
       if (r.error || r.status >= 400 || !r.status) g.errors++;
     }
     return [...map.values()].sort(function (a, b) { return b.count - a.count; });
+  }
+
+function sortedGroups(groups) {
+    const mode = sortMode();
+    if (mode === "new") return groups;
+    return groups.slice().sort(function (a, b) {
+      const av = Number(a.max) || 0;
+      const bv = Number(b.max) || 0;
+      if (av !== bv) return mode === "slow" ? bv - av : av - bv;
+      if (a.count !== b.count) return b.count - a.count;
+      return 0;
+    });
   }
 
 function expandIconSvg() {
@@ -731,6 +763,11 @@ function panelSkeleton() {
       "</div>" +
       '<div class="toolrow">' +
         '<div class="tabs"><button type="button" data-view="list" class="on">列表</button><button type="button" data-view="stats">统计</button></div>' +
+        '<div class="sorts" role="group" aria-label="排序">' +
+          '<button type="button" data-sort="new" class="on" aria-pressed="true" title="按捕获时间，新的在前">最新</button>' +
+          '<button type="button" data-sort="slow" aria-pressed="false" title="按耗时从慢到快">最慢</button>' +
+          '<button type="button" data-sort="fast" aria-pressed="false" title="按耗时从快到慢">最快</button>' +
+        "</div>" +
         '<div class="hidden-wrap" data-role="hidden-wrap" hidden>' +
           '<button type="button" class="hidden-chip" data-act="toggle-hidden" aria-expanded="false" aria-label="已隐藏的接口">已隐藏 0</button>' +
           '<div class="hide-pop" data-role="hidden-pop" hidden></div>' +
@@ -1162,6 +1199,14 @@ function bindPanelOnce() {
           renderPanel(false);
           return;
         }
+        if (btn.dataset.sort) {
+          const next = btn.dataset.sort;
+          if ((next === "new" || next === "slow" || next === "fast") && state.sort !== next) {
+            state.sort = next;
+            renderPanel(false);
+          }
+          return;
+        }
         if (btn.dataset.dur != null) {
           setMinDuration(btn.dataset.dur);
           return;
@@ -1326,6 +1371,12 @@ function renderPanel(forceOpen) {
     __locusCtx.shadow().querySelectorAll(".tabs button").forEach(function (b) {
       b.classList.toggle("on", b.dataset.view === state.view);
     });
+    const mode = sortMode();
+    __locusCtx.shadow().querySelectorAll("[data-sort]").forEach(function (btn) {
+      const on = btn.dataset.sort === mode;
+      btn.classList.toggle("on", on);
+      btn.setAttribute("aria-pressed", on ? "true" : "false");
+    });
     __locusCtx.syncAnnotateControl(panel);
     __locusCtx.syncFieldModeControl(panel);
     if (__locusCtx.syncInspectControl) __locusCtx.syncInspectControl(panel);
@@ -1358,6 +1409,8 @@ function renderPanel(forceOpen) {
         listEl.innerHTML = recs.map(function (r) {
           const sc = __locusCtx.statusClass(r.status, r.error);
           const on = r.id === state.selectedId ? " on" : "";
+          const durMs = durationMs(r);
+          const hot = mode !== "new" && durMs >= 1000 ? " hot" : "";
           return '<div class="row' + on + '" data-id="' + __locusCtx.esc(r.id) + '" style="--c:' + __locusCtx.colorFor(r.id) + '">' +
             '<span class="method chip ' + __locusCtx.esc((r.method || "").toLowerCase()) + '">' + __locusCtx.esc(r.method) + "</span>" +
             '<span class="url-cell">' +
@@ -1365,7 +1418,7 @@ function renderPanel(forceOpen) {
               searchSubHtml(r) +
               '<span class="meta">' +
                 '<span class="st ' + sc + '">' + __locusCtx.esc(r.error && !r.status ? "ERR" : String(r.status)) + "</span>" +
-                '<span class="dur" data-ms="' + __locusCtx.esc(String(Number(r.duration) || 0)) + '">' + __locusCtx.esc(__locusCtx.formatDuration(r.duration)) + "</span>" +
+                '<span class="dur' + hot + '" data-ms="' + __locusCtx.esc(String(durMs)) + '">' + __locusCtx.esc(__locusCtx.formatDuration(r.duration)) + "</span>" +
               "</span>" +
               '<button type="button" class="row-hide" data-act="hide-endpoint" data-id="' + __locusCtx.esc(r.id) + '" aria-label="不再显示此接口">不再显示</button>' +
             "</span></div>";
@@ -1381,7 +1434,7 @@ function renderPanel(forceOpen) {
       }
     } else {
       const filtering = !!(state.filters.q || state.filters.method || state.filters.status || minDurationMs() > 0);
-      const groups = groupStats(filtering ? recs : state.records.slice().reverse());
+      const groups = sortedGroups(groupStats(filtering ? recs : state.records.slice().reverse()));
       if (!groups.length) {
         statsEl.innerHTML = '<div class="empty"><strong>还没有统计</strong><p>有请求之后，这里会按接口汇总次数和耗时。</p></div>';
       } else {
@@ -1389,13 +1442,14 @@ function renderPanel(forceOpen) {
           '<div class="srow shead"><span>方法</span><span>接口</span><span>次数</span><span>平均 / 最大</span><span>错误</span></div>' +
           groups.map(function (g) {
             const avg = g.count ? g.total / g.count : 0;
+            const timingHot = mode !== "new" && g.max >= 1000 ? " hot" : "";
             let path = g.endpoint;
             try { path = new URL(g.endpoint).pathname || g.endpoint; } catch (_) {}
             return '<div class="srow" data-endpoint="' + __locusCtx.esc(g.endpoint) + '" data-method="' + __locusCtx.esc(g.method) + '">' +
               '<span class="chip ' + __locusCtx.esc((g.method || "").toLowerCase()) + '">' + __locusCtx.esc(g.method) + "</span>" +
               '<span class="ep" title="' + __locusCtx.esc(g.endpoint) + '">' + __locusCtx.esc(path) + "</span>" +
               "<span>" + g.count + "</span>" +
-              '<span class="timing" data-avg="' + __locusCtx.esc(String(avg)) + '" data-max="' + __locusCtx.esc(String(g.max)) + '" data-total="' + __locusCtx.esc(String(g.total)) + '">' +
+              '<span class="timing' + timingHot + '" data-avg="' + __locusCtx.esc(String(avg)) + '" data-max="' + __locusCtx.esc(String(g.max)) + '" data-total="' + __locusCtx.esc(String(g.total)) + '">' +
                 __locusCtx.esc(LocusDuration.format(avg)) + " / " + __locusCtx.esc(LocusDuration.format(g.max)) + "</span>" +
               "<span>" + g.errors + "</span></div>";
           }).join("");

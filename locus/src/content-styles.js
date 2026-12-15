@@ -284,6 +284,14 @@
   height: 26px; padding: 0 12px; border-radius: 7px; cursor: pointer; font: inherit; font-size: 12px;
 }
 .tabs button.on { background: var(--raised); color: var(--ink); box-shadow: 0 1px 2px rgba(0,0,0,.3); }
+.sorts { display: flex; background: var(--sunken); border-radius: 9px; padding: 2px; border: 1px solid var(--line); flex: none; }
+.sorts button {
+  appearance: none; border: 0; background: transparent; color: var(--muted);
+  height: 26px; padding: 0 10px; border-radius: 7px; cursor: pointer; font: inherit; font-size: 12px;
+}
+.sorts button:hover { color: var(--ink); }
+.sorts button.on { background: rgba(232,93,4,.22); color: #ffc09a; }
+.sorts button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .actions {
   display: flex; gap: 4px; margin-left: auto; align-items: center;
   flex-wrap: wrap; justify-content: flex-end; min-width: 0;
@@ -412,6 +420,7 @@
 }
 .hide-note { margin: 6px 6px 2px; color: var(--muted); font-size: 11px; line-height: 1.45; }
 .row .st, .row .dur { font-size: 11px; font-variant-numeric: tabular-nums; text-align: left; color: var(--muted); }
+.row .dur.hot, .srow .timing.hot { color: #ffc09a; font-weight: 500; }
 .row .st.s2 { color: var(--teal); }
 .row .st.s4, .row .st.s5, .row .st.fail { color: #ff8f70; }
 .empty { padding: 36px 20px; text-align: center; color: var(--muted); }

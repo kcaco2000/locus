@@ -1789,7 +1789,7 @@ def main() -> int:
             page.locator("locus-root [data-role=version]").wait_for()
             check(
                 "panel_footer_version",
-                page.locator("locus-root [data-role=version]").inner_text().strip() == "版本 1.20.0",
+                page.locator("locus-root [data-role=version]").inner_text().strip() == "版本 1.21.0",
                 page.locator("locus-root [data-role=version]").inner_text(),
             )
             check(
@@ -2707,6 +2707,75 @@ def main() -> int:
                 str(sample),
             )
 
+            def sort_snapshot(expect_hot):
+                return page.evaluate(
+                    """(expectHot) => {
+                      const root = document.querySelector('locus-root').shadowRoot;
+                      const rows = [...root.querySelectorAll('[data-role=list] .row')];
+                      const ms = rows.map((row) => Number(row.querySelector('.dur')?.dataset.ms || 0));
+                      const orderedDown = ms.every((n, i) => i === 0 || ms[i - 1] >= n);
+                      const orderedUp = ms.every((n, i) => i === 0 || ms[i - 1] <= n);
+                      const hotOk = rows.every((row) => {
+                        const dur = row.querySelector('.dur');
+                        const n = Number(dur?.dataset.ms || 0);
+                        const hot = dur.classList.contains('hot');
+                        return expectHot ? hot === (n >= 1000) : !hot;
+                      });
+                      const pressed = [...root.querySelectorAll('.sorts button')].find((btn) => btn.classList.contains('on'));
+                      return {
+                        count: rows.length,
+                        orderedDown,
+                        orderedUp,
+                        hotOk,
+                        sort: pressed?.dataset.sort || '',
+                        pressed: pressed?.getAttribute('aria-pressed') || ''
+                      };
+                    }""",
+                    expect_hot,
+                )
+
+            sort_labels = page.locator("locus-root .sorts button").all_inner_texts()
+            check("duration_sort_labels", sort_labels == ["最新", "最慢", "最快"], str(sort_labels))
+            newest = sort_snapshot(False)
+            check(
+                "duration_sort_default_newest",
+                newest["count"] > 0 and newest["sort"] == "new" and newest["pressed"] == "true" and newest["hotOk"],
+                str(newest),
+            )
+            page.locator("locus-root").locator('button[data-sort="slow"]').click()
+            page.wait_for_function(
+                """() => document.querySelector('locus-root')?.shadowRoot?.querySelector('button[data-sort="slow"]')?.classList.contains('on')""",
+                timeout=4000,
+            )
+            slowest = sort_snapshot(True)
+            check(
+                "duration_sort_slowest",
+                slowest["sort"] == "slow" and slowest["orderedDown"] and slowest["hotOk"],
+                str(slowest),
+            )
+            page.locator("locus-root").locator('button[data-sort="fast"]').click()
+            page.wait_for_function(
+                """() => document.querySelector('locus-root')?.shadowRoot?.querySelector('button[data-sort="fast"]')?.classList.contains('on')""",
+                timeout=4000,
+            )
+            fastest = sort_snapshot(True)
+            check(
+                "duration_sort_fastest",
+                fastest["sort"] == "fast" and fastest["orderedUp"] and fastest["hotOk"],
+                str(fastest),
+            )
+            page.locator("locus-root").locator('button[data-sort="new"]').click()
+            page.wait_for_function(
+                """() => document.querySelector('locus-root')?.shadowRoot?.querySelector('button[data-sort="new"]')?.classList.contains('on')""",
+                timeout=4000,
+            )
+            restored_sort = sort_snapshot(False)
+            check(
+                "duration_sort_back_to_newest",
+                restored_sort["sort"] == "new" and restored_sort["hotOk"],
+                str(restored_sort),
+            )
+
             page.locator("locus-root").locator('button[data-view="stats"]').click()
             page.wait_for_function(
                 """() => {
@@ -2731,6 +2800,30 @@ def main() -> int:
                 and float(timing["max"]) >= 1000
                 and abs(float(timing["total"]) - (float(timing["avg"]) * 3)) < 0.2,
                 str(timing),
+            )
+            page.locator("locus-root").locator('button[data-sort="slow"]').click()
+            page.wait_for_function(
+                """() => {
+                  const root = document.querySelector('locus-root')?.shadowRoot;
+                  const on = root?.querySelector('button[data-sort="slow"]')?.classList.contains('on');
+                  const rows = [...(root?.querySelectorAll('.srow:not(.shead)') || [])];
+                  const maxes = rows.map((row) => Number(row.querySelector('.timing')?.dataset.max || 0));
+                  const ordered = maxes.every((n, i) => i === 0 || maxes[i - 1] >= n);
+                  const hotOk = rows.every((row) => {
+                    const cell = row.querySelector('.timing');
+                    const n = Number(cell?.dataset.max || 0);
+                    return cell.classList.contains('hot') === (n >= 1000);
+                  });
+                  const slow = rows.find((row) => (row.querySelector('.ep')?.textContent || '').endsWith('/api/slow'));
+                  return !!(on && ordered && hotOk && rows.length && slow && Number(slow.querySelector('.timing')?.dataset.max) >= 3000 && maxes[0] >= 3000);
+                }""",
+                timeout=4000,
+            )
+            check("duration_sort_stats_slowest", True, "stats ordered by max duration")
+            page.locator("locus-root").locator('button[data-sort="new"]').click()
+            page.wait_for_function(
+                """() => document.querySelector('locus-root')?.shadowRoot?.querySelector('button[data-sort="new"]')?.classList.contains('on')""",
+                timeout=4000,
             )
             page.locator("locus-root").locator('button[data-view="list"]').click()
             page.locator("locus-root").locator('button[data-dur="1000"]').click()

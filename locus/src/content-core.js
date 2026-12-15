@@ -50,6 +50,7 @@ const state = {
     urlRules: { keepQuery: true, rules: [] },
     selectedId: null,
     view: "list",
+    sort: "new",
     listRatio: 0.4,
     panelWidth: 0,
     panelHeight: 0,
