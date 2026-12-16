@@ -181,14 +181,16 @@ function setPanel(on) {
       __locusCtx.setInspect(false, { restorePanel: false });
     }
     state.panelOpen = !!on;
+    const keepPinned = __locusCtx.modalState && __locusCtx.modalState.open && __locusCtx.modalState.pinned;
     if (on) {
       __locusCtx.ensureHost();
       __locusCtx.renderPanel(true);
     } else if (state.host) {
-      __locusCtx.closeResponseModal(false);
+      if (!keepPinned) __locusCtx.closeResponseModal(false);
       __locusCtx.shadow().querySelector(".panel").hidden = true;
       __locusCtx.hideHint();
     }
+    if (keepPinned && __locusCtx.syncModalPinUi) __locusCtx.syncModalPinUi();
     syncUi();
     updateDebug();
   }
@@ -386,6 +388,7 @@ function boot() {
     loadUrlRules();
     loadMinDuration();
     __locusCtx.loadHiddenEndpoints();
+    __locusCtx.loadCollapsedSections();
     loadLayout();
     updateDebug();
   }

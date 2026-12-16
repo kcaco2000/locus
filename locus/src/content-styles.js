@@ -543,6 +543,7 @@ mark.hl.active { background: var(--accent); color: #fff; box-shadow: 0 0 0 1px r
   background: rgba(8,10,14,.62); backdrop-filter: blur(4px);
 }
 .res-modal {
+  position: relative;
   width: min(880px, calc(100vw - 32px)); height: min(76vh, calc(100vh - 48px)); max-height: 760px;
   display: flex; flex-direction: column; overflow: hidden; outline: none;
   background: var(--surface); color: var(--ink);
@@ -550,8 +551,12 @@ mark.hl.active { background: var(--accent); color: #fff; box-shadow: 0 0 0 1px r
   box-shadow: 0 24px 64px rgba(0,0,0,.65), 0 0 0 1px rgba(0,0,0,.4);
 }
 .res-modal-head {
-  flex: none; display: flex; align-items: center; justify-content: space-between; gap: 14px;
+  flex: none; display: flex; align-items: center; justify-content: space-between; gap: 10px;
   padding: 12px 16px; background: var(--raised); border-bottom: 1px solid var(--line);
+  cursor: grab; user-select: none; touch-action: none;
+}
+.res-modal-head .btn, .res-modal-head .icon-btn, .res-modal-head .modal-tool-btn {
+  cursor: pointer; touch-action: auto;
 }
 .res-modal-meta { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 4px; }
 .res-modal-title-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
@@ -606,7 +611,8 @@ mark.hl.active { background: var(--accent); color: #fff; box-shadow: 0 0 0 1px r
 }
 .modal-tool-btn:hover, .wrap-btn:hover { background: rgba(255,255,255,.06); color: var(--ink); }
 .modal-tool-btn:focus-visible, .wrap-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-.wrap-btn.on { background: rgba(232,93,4,.18); color: #ffc09a; border-color: rgba(232,93,4,.48); }
+.modal-tool-btn.on, .wrap-btn.on { background: rgba(232,93,4,.18); color: #ffc09a; border-color: rgba(232,93,4,.48); }
+.modal-tool-btn[hidden] { display: none !important; }
 .res-modal-body { flex: 1; min-height: 0; overflow: auto; background: #0c0e13; overscroll-behavior: contain; }
 .res-modal-body .code-lines { padding: 10px 0; font-size: 12.5px; line-height: 1.65; }
 .res-modal-body .code-lines:not(.has-fold) .code-txt { padding: 0 18px 0 16px; }
@@ -624,6 +630,26 @@ mark.hl.active { background: var(--accent); color: #fff; box-shadow: 0 0 0 1px r
   background: var(--sunken); color: #d9d3c7;
   font-family: "IBM Plex Mono", ui-monospace, monospace; font-size: 10.5px; line-height: 1.5;
 }
+.res-modal-foot-right { display: flex; align-items: center; gap: 10px; margin-left: auto; }
+.res-modal-grip {
+  display: block; width: 10px; height: 16px; flex: none; opacity: .75;
+  background: radial-gradient(circle, #c8c2b6 1.1px, transparent 1.2px) 0 0 / 5px 5px;
+}
+.res-modal-pin { height: 28px; }
+.res-modal-backdrop.placed { display: block; }
+.res-modal-backdrop.placed .res-modal { position: absolute; max-height: none; }
+.res-modal-backdrop.pinned {
+  z-index: 20;
+  background: transparent;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  pointer-events: none;
+}
+.res-modal-backdrop.pinned .res-modal {
+  pointer-events: auto;
+  box-shadow: 0 18px 50px rgba(0,0,0,.55), 0 0 0 1px rgba(232,93,4,.55);
+}
+.res-modal.dragging, .res-modal.dragging .res-modal-head { cursor: grabbing; user-select: none; }
 .reason { font-size: 11px; color: var(--muted); margin: 4px 0 8px; }
 .stats { flex: 1; overflow: auto; }
 .srow {

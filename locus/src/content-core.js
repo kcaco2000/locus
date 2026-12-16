@@ -57,7 +57,14 @@ const state = {
     filters: { q: "", method: "", status: "", minDuration: 0 },
     hiddenEndpoints: [],
     hiddenOpen: false,
-    collapsedSections: new Set(),
+    collapsedSections: new Set(["request-headers", "field-paths", "response-headers"]),
+    collapsePref: {
+      "request-params": false,
+      "request-headers": true,
+      "field-paths": true,
+      "response-headers": true,
+      "response-body": false
+    },
     host: null,
     uiBound: false
   };
@@ -121,7 +128,12 @@ let hiddenWriteSeq = 0;
     activeMatch: 0,
     foldedIds: new Set(),
     triggerEl: null,
-    searchTimer: null
+    searchTimer: null,
+    pinned: false,
+    pinLeft: null,
+    pinTop: null,
+    pinWidth: null,
+    pinHeight: null
   };
   const __ctx = {};
   __ctx.MAX_RECORDS = MAX_RECORDS;

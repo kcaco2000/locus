@@ -14,6 +14,79 @@ function resetPanelDetailsCache() {
     lastDetailsSig = "";
   }
 
+  const COLLAPSE_DEFAULTS = {
+    "request-params": false,
+    "request-headers": true,
+    "field-paths": true,
+    "response-headers": true,
+    "response-body": false
+  };
+  const COLLAPSE_KEYS = ["request-params", "request-headers", "field-paths", "response-headers", "response-body"];
+  let collapseEpoch = 0;
+
+function applyCollapsePref(saved) {
+    const pref = {};
+    const next = new Set();
+    for (let i = 0; i < COLLAPSE_KEYS.length; i++) {
+      const key = COLLAPSE_KEYS[i];
+      const value = saved && typeof saved[key] === "boolean" ? saved[key] : COLLAPSE_DEFAULTS[key];
+      pref[key] = value;
+      if (value) next.add(key);
+    }
+    state.collapsePref = pref;
+    state.collapsedSections = next;
+  }
+
+function saveCollapsePref() {
+    if (!state.collapsePref) applyCollapsePref(null);
+    collapseEpoch++;
+    try {
+      chrome.storage.local.set({ collapsedSections: state.collapsePref }, function () {
+        void chrome.runtime.lastError;
+      });
+    } catch (err) { __locusCtx.reportDebug("storage", err); }
+  }
+
+function collapsePrefMatches(saved) {
+    const current = state.collapsePref || {};
+    for (let i = 0; i < COLLAPSE_KEYS.length; i++) {
+      const key = COLLAPSE_KEYS[i];
+      const value = saved && typeof saved[key] === "boolean" ? saved[key] : COLLAPSE_DEFAULTS[key];
+      if (!!current[key] !== value) return false;
+    }
+    return true;
+  }
+
+function loadCollapsedSections() {
+    try {
+      const epoch = collapseEpoch;
+      chrome.storage.local.get("collapsedSections", function (data) {
+        void chrome.runtime.lastError;
+        if (epoch !== collapseEpoch) return;
+        const saved = data && data.collapsedSections;
+        if (collapsePrefMatches(saved)) return;
+        applyCollapsePref(saved);
+        if (isTop && state.panelOpen) {
+          resetPanelDetailsCache();
+          __locusCtx.renderPanel(false);
+        }
+      });
+      if (!loadCollapsedSections.bound) {
+        loadCollapsedSections.bound = true;
+        chrome.storage.onChanged.addListener(function (changes, area) {
+          if (area !== "local" || !changes.collapsedSections) return;
+          const saved = changes.collapsedSections.newValue;
+          if (collapsePrefMatches(saved)) return;
+          applyCollapsePref(saved);
+          if (isTop && state.panelOpen) {
+            resetPanelDetailsCache();
+            __locusCtx.renderPanel(false);
+          }
+        });
+      }
+    } catch (err) { __locusCtx.reportDebug("storage", err); }
+  }
+
 function minDurationMs() {
     const n = Number(state.filters.minDuration);
     if (!isFinite(n) || n <= 0) return 0;
@@ -601,10 +674,14 @@ function renderDetails(rec) {
         inspectedBannerHtml(rec) +
       "</div>" +
       '<div class="detail-body">' +
-        '<div class="sec"><div class="sec-h"><span>请求参数</span>' +
-          copyButton("copy-params", rec.id, "复制请求参数", paramsText != null, "无请求参数") +
-        "</div>" +
-          (paramsText == null ? '<div class="empty" style="padding:8px 0">（无）</div>' : '<div class="pre">' + __locusCtx.esc(paramsText) + "</div>") +
+        '<div class="sec" data-section-block="request-params">' +
+          '<div class="sec-h">' +
+            collapsibleToggle("request-params", "请求参数", "") +
+            copyButton("copy-params", rec.id, "复制请求参数", paramsText != null, "无请求参数") +
+          "</div>" +
+          '<div class="sec-content" id="locus-sec-request-params"' + (state.collapsedSections.has("request-params") ? " hidden" : "") + ">" +
+            (paramsText == null ? '<div class="empty" style="padding:8px 0">（无）</div>' : '<div class="pre">' + __locusCtx.esc(paramsText) + "</div>") +
+          "</div>" +
           '<div class="sec-block" data-section-block="request-headers">' +
             '<div class="sec-h subline">' +
               collapsibleToggle("request-headers", "请求头", headers.length ? headers.length + " 项" : "") +
@@ -1271,14 +1348,17 @@ function bindPanelOnce() {
         }
         if (act === "toggle-section") {
           const section = btn.dataset.section;
-          if (!section) return;
+          if (!section || !Object.prototype.hasOwnProperty.call(COLLAPSE_DEFAULTS, section)) return;
+          if (!state.collapsePref) applyCollapsePref(null);
           const collapsed = !state.collapsedSections.has(section);
+          state.collapsePref[section] = collapsed;
           if (collapsed) state.collapsedSections.add(section);
           else state.collapsedSections.delete(section);
           btn.setAttribute("aria-expanded", collapsed ? "false" : "true");
           const block = btn.closest("[data-section-block]");
-          const content = block && block.querySelector(".sec-content");
+          const content = block && block.querySelector(":scope > .sec-content");
           if (content) content.hidden = collapsed;
+          saveCollapsePref();
           return;
         }
         if (act === "expand-result") {
@@ -1504,6 +1584,8 @@ function renderPanelSoft() {
     renderPanel(false);
   }
   __locusCtx.resetPanelDetailsCache = resetPanelDetailsCache;
+  __locusCtx.loadCollapsedSections = loadCollapsedSections;
+  __locusCtx.applyCollapsePref = applyCollapsePref;
   __locusCtx.minDurationMs = minDurationMs;
   __locusCtx.setMinDuration = setMinDuration;
   __locusCtx.passesDuration = passesDuration;

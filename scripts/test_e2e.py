@@ -1789,7 +1789,7 @@ def main() -> int:
             page.locator("locus-root [data-role=version]").wait_for()
             check(
                 "panel_footer_version",
-                page.locator("locus-root [data-role=version]").inner_text().strip() == "版本 1.21.0",
+                page.locator("locus-root [data-role=version]").inner_text().strip() == "版本 1.23.0",
                 page.locator("locus-root [data-role=version]").inner_text(),
             )
             check(
@@ -2551,7 +2551,14 @@ def main() -> int:
             if stats_row.count():
                 stats_row.first.click()
                 time.sleep(0.4)
-            detail_text = page.locator("locus-root .details").inner_text()
+            detail_text = page.evaluate(
+                """() => {
+                  const details = document.querySelector('locus-root')?.shadowRoot?.querySelector('.details');
+                  if (!details) return '';
+                  const fields = details.querySelector('#locus-sec-field-paths')?.textContent || '';
+                  return details.innerText + '\\n' + fields;
+                }"""
+            )
             check("details_include_field_path", "data.activeUsers" in detail_text and "48,291" in detail_text, detail_text[:500])
 
             stats_tab = page.locator("locus-root").locator('button[data-view="stats"]')
@@ -3245,6 +3252,211 @@ def main() -> int:
             )
             check("response_modal_close_backdrop", True, "")
 
+            # Pin the enlarged response, drag it, and hide the request panel without dismissing it.
+            page.locator("locus-root button[data-act=expand-result]").click()
+            page.locator("locus-root .res-modal").wait_for(state="visible", timeout=3000)
+            before_resize = page.locator("locus-root .res-modal").bounding_box()
+            corner = page.locator("locus-root .res-modal [data-edge=bottom-right]").bounding_box()
+            page.mouse.move(corner["x"] + corner["width"] / 2, corner["y"] + corner["height"] / 2)
+            page.mouse.down()
+            page.mouse.move(corner["x"] + corner["width"] / 2 - 90, corner["y"] + corner["height"] / 2 - 70, steps=10)
+            page.mouse.up()
+            after_resize = page.locator("locus-root .res-modal").bounding_box()
+            check(
+                "response_modal_resize",
+                after_resize["width"] < before_resize["width"] - 40
+                and after_resize["height"] < before_resize["height"] - 30
+                and after_resize["width"] >= 480
+                and after_resize["height"] >= 320,
+                f"{before_resize} -> {after_resize}",
+            )
+            pin_before = page.evaluate(
+                """() => {
+                  const root = document.querySelector('locus-root')?.shadowRoot;
+                  const btn = root?.querySelector('button[data-act=modal-pin]');
+                  const panelBtn = root?.querySelector('button[data-act=modal-toggle-panel]');
+                  return {
+                    label: btn?.querySelector('[data-role=pin-label]')?.textContent?.trim() || '',
+                    pressed: btn?.getAttribute('aria-pressed') || '',
+                    tip: btn?.getAttribute('data-tip') || '',
+                    panelHidden: !!panelBtn?.hidden,
+                  };
+                }"""
+            )
+            check(
+                "response_modal_pin_button",
+                pin_before.get("label") == "固定"
+                and pin_before.get("pressed") == "false"
+                and pin_before.get("tip") == "固定到屏幕"
+                and pin_before.get("panelHidden"),
+                json.dumps(pin_before, ensure_ascii=False),
+            )
+            origin_box = page.locator("locus-root .res-modal").bounding_box()
+            page.mouse.move(origin_box["x"] + 80, origin_box["y"] + 28)
+            page.mouse.down()
+            page.mouse.move(origin_box["x"] + 80 + 120, origin_box["y"] + 28 + 40, steps=10)
+            page.mouse.up()
+            dragged_box = page.locator("locus-root .res-modal").bounding_box()
+            check(
+                "response_modal_drag_before_pin",
+                dragged_box["x"] > origin_box["x"] + 80
+                and dragged_box["y"] > origin_box["y"] + 20
+                and abs(dragged_box["width"] - origin_box["width"]) < 2
+                and abs(dragged_box["height"] - origin_box["height"]) < 2,
+                f"{origin_box} -> {dragged_box}",
+            )
+            page.locator("locus-root button[data-act=modal-pin]").click()
+            pinned = page.evaluate(
+                """() => {
+                  const root = document.querySelector('locus-root')?.shadowRoot;
+                  const backdrop = root?.querySelector('.res-modal-backdrop');
+                  const modal = root?.querySelector('.res-modal');
+                  const btn = root?.querySelector('button[data-act=modal-pin]');
+                  const panelBtn = root?.querySelector('button[data-act=modal-toggle-panel]');
+                  const hint = root?.querySelector('[data-role=modal-foot-hint]')?.textContent || '';
+                  const cs = backdrop ? getComputedStyle(backdrop) : null;
+                  return {
+                    pinned: !!backdrop?.classList.contains('pinned'),
+                    pointer: cs ? cs.pointerEvents : '',
+                    ariaModal: modal?.getAttribute('aria-modal') || '',
+                    label: btn?.querySelector('[data-role=pin-label]')?.textContent?.trim() || '',
+                    pressed: btn?.getAttribute('aria-pressed') || '',
+                    panelLabel: panelBtn?.textContent?.trim() || '',
+                    panelHidden: !!panelBtn?.hidden,
+                    hint,
+                    z: cs ? Number(cs.zIndex) : 0,
+                    panelZ: Number(getComputedStyle(root.querySelector('.panel')).zIndex) || 0,
+                  };
+                }"""
+            )
+            pinned_box = page.locator("locus-root .res-modal").bounding_box()
+            check(
+                "response_modal_pin_to_screen",
+                pinned.get("pinned")
+                and pinned.get("pointer") == "none"
+                and pinned.get("ariaModal") == "false"
+                and pinned.get("label") == "已固定"
+                and pinned.get("pressed") == "true"
+                and pinned.get("panelLabel") == "隐藏请求面板"
+                and not pinned.get("panelHidden")
+                and "拖动标题栏" in pinned.get("hint", "")
+                and pinned.get("z", 0) > pinned.get("panelZ", 0)
+                and abs(pinned_box["width"] - dragged_box["width"]) < 2
+                and abs(pinned_box["height"] - dragged_box["height"]) < 2
+                and abs(pinned_box["x"] - dragged_box["x"]) < 2
+                and abs(pinned_box["y"] - dragged_box["y"]) < 2,
+                json.dumps({**pinned, "box": pinned_box, "before": dragged_box}, ensure_ascii=False),
+            )
+            page.mouse.click(80, 220)
+            check(
+                "response_modal_pinned_ignores_outside_click",
+                page.locator("locus-root .res-modal").is_visible()
+                and page.locator("locus-root").get_attribute("data-locus-panel") == "1",
+                "",
+            )
+            before_box = page.locator("locus-root .res-modal").bounding_box()
+            start_x = before_box["x"] + 52
+            start_y = before_box["y"] + 26
+            page.mouse.move(start_x, start_y)
+            page.mouse.down()
+            page.mouse.move(start_x - 220, start_y + 56, steps=12)
+            page.mouse.up()
+            after_box = page.locator("locus-root .res-modal").bounding_box()
+            check(
+                "response_modal_pinned_drag",
+                after_box["x"] < before_box["x"] - 140
+                and after_box["y"] > before_box["y"] + 30
+                and abs(after_box["width"] - before_box["width"]) < 2
+                and abs(after_box["height"] - before_box["height"]) < 2,
+                f"{before_box} -> {after_box}",
+            )
+            page.locator("locus-root button[data-act=modal-toggle-panel]").click()
+            page.wait_for_function(
+                "() => document.querySelector('locus-root')?.getAttribute('data-locus-panel') === '0'",
+                timeout=3000,
+            )
+            hidden_panel = page.evaluate(
+                """() => {
+                  const root = document.querySelector('locus-root')?.shadowRoot;
+                  return {
+                    modal: !!root?.querySelector('.res-modal') && !root.querySelector('.res-modal-backdrop')?.hidden,
+                    label: root?.querySelector('button[data-act=modal-toggle-panel]')?.textContent?.trim() || '',
+                    panelHidden: !!root?.querySelector('.panel')?.hidden,
+                  };
+                }"""
+            )
+            check(
+                "response_modal_hide_panel_keeps_pinned",
+                hidden_panel.get("modal")
+                and hidden_panel.get("label") == "显示请求面板"
+                and hidden_panel.get("panelHidden"),
+                json.dumps(hidden_panel, ensure_ascii=False),
+            )
+            page.locator("locus-root button[data-act=modal-toggle-panel]").click()
+            page.wait_for_function(
+                "() => document.querySelector('locus-root')?.getAttribute('data-locus-panel') === '1'",
+                timeout=3000,
+            )
+            page.locator("locus-root button[data-act=close]").click()
+            page.wait_for_function(
+                "() => document.querySelector('locus-root')?.getAttribute('data-locus-panel') === '0'",
+                timeout=3000,
+            )
+            closed_from_panel = page.evaluate(
+                """() => {
+                  const root = document.querySelector('locus-root')?.shadowRoot;
+                  return {
+                    modal: !!root?.querySelector('.res-modal') && !root.querySelector('.res-modal-backdrop')?.hidden,
+                    pinned: !!root?.querySelector('.res-modal-backdrop')?.classList.contains('pinned'),
+                  };
+                }"""
+            )
+            check(
+                "response_modal_panel_close_keeps_pinned",
+                closed_from_panel.get("modal") and closed_from_panel.get("pinned"),
+                json.dumps(closed_from_panel, ensure_ascii=False),
+            )
+            page.locator("locus-root button[data-act=modal-toggle-panel]").click()
+            page.wait_for_function(
+                "() => document.querySelector('locus-root')?.getAttribute('data-locus-panel') === '1'",
+                timeout=3000,
+            )
+            page.locator("locus-root button[data-act=modal-pin]").click()
+            unpinned = page.evaluate(
+                """() => {
+                  const root = document.querySelector('locus-root')?.shadowRoot;
+                  const backdrop = root?.querySelector('.res-modal-backdrop');
+                  const modal = root?.querySelector('.res-modal');
+                  const cs = backdrop ? getComputedStyle(backdrop) : null;
+                  return {
+                    pinned: !!backdrop?.classList.contains('pinned'),
+                    pointer: cs ? cs.pointerEvents : '',
+                    ariaModal: modal?.getAttribute('aria-modal') || '',
+                    label: root?.querySelector('[data-role=pin-label]')?.textContent?.trim() || '',
+                    panelHidden: !!root?.querySelector('button[data-act=modal-toggle-panel]')?.hidden,
+                  };
+                }"""
+            )
+            check(
+                "response_modal_unpin",
+                (not unpinned.get("pinned"))
+                and unpinned.get("pointer") == "auto"
+                and unpinned.get("ariaModal") == "true"
+                and unpinned.get("label") == "固定"
+                and unpinned.get("panelHidden"),
+                json.dumps(unpinned, ensure_ascii=False),
+            )
+            page.keyboard.press("Escape")
+            page.wait_for_function(
+                "() => !!document.querySelector('locus-root')?.shadowRoot?.querySelector('.res-modal-backdrop')?.hidden",
+                timeout=3000,
+            )
+            check(
+                "response_modal_unpin_escape_keeps_panel",
+                page.locator("locus-root").get_attribute("data-locus-panel") == "1",
+                "",
+            )
+
             # Empty 204 response disables expand button alongside copy-result.
             page.evaluate("() => fetch('/api/empty-check', { method: 'OPTIONS' }).then((r) => r.status)")
             page.wait_for_function(
@@ -3274,23 +3486,27 @@ def main() -> int:
             )
             click_exact_url("/api/users?dept=lab&limit=3")
 
-            # Collapsible 请求头, 字段路径, 响应头, and 响应体 sections persist across request switches and keep expand button usable.
+            # Request params and response body start open; the other detail sections start collapsed.
+            params_toggle = page.locator("locus-root button[data-act=toggle-section][data-section=request-params]")
             req_headers_toggle = page.locator("locus-root button[data-act=toggle-section][data-section=request-headers]")
             field_toggle = page.locator("locus-root button[data-act=toggle-section][data-section=field-paths]")
             headers_toggle = page.locator("locus-root button[data-act=toggle-section][data-section=response-headers]")
             body_toggle = page.locator("locus-root button[data-act=toggle-section][data-section=response-body]")
             check(
-                "detail_sections_expanded_by_default",
-                req_headers_toggle.get_attribute("aria-expanded") == "true"
-                and field_toggle.get_attribute("aria-expanded") == "true"
-                and headers_toggle.get_attribute("aria-expanded") == "true"
+                "detail_sections_default_collapse",
+                params_toggle.get_attribute("aria-expanded") == "true"
+                and req_headers_toggle.get_attribute("aria-expanded") == "false"
+                and field_toggle.get_attribute("aria-expanded") == "false"
+                and headers_toggle.get_attribute("aria-expanded") == "false"
                 and body_toggle.get_attribute("aria-expanded") == "true"
-                and page.locator("locus-root #locus-sec-request-headers").is_visible()
-                and page.locator("locus-root #locus-sec-field-paths").is_visible()
-                and page.locator("locus-root #locus-sec-response-headers").is_visible()
+                and page.locator("locus-root #locus-sec-request-params").is_visible()
+                and not page.locator("locus-root #locus-sec-request-headers").is_visible()
+                and not page.locator("locus-root #locus-sec-field-paths").is_visible()
+                and not page.locator("locus-root #locus-sec-response-headers").is_visible()
                 and page.locator("locus-root #locus-sec-response-body").is_visible(),
                 "",
             )
+            params_toggle.click()
             req_headers_toggle.click()
             field_toggle.click()
             headers_toggle.click()
@@ -3300,10 +3516,12 @@ def main() -> int:
                 """() => {
                   const root = document.querySelector('locus-root')?.shadowRoot;
                   return {
+                    paramsExpanded: root?.querySelector('button[data-section=request-params]')?.getAttribute('aria-expanded'),
                     reqHeadersExpanded: root?.querySelector('button[data-section=request-headers]')?.getAttribute('aria-expanded'),
                     fieldExpanded: root?.querySelector('button[data-section=field-paths]')?.getAttribute('aria-expanded'),
                     headersExpanded: root?.querySelector('button[data-section=response-headers]')?.getAttribute('aria-expanded'),
                     bodyExpanded: root?.querySelector('button[data-section=response-body]')?.getAttribute('aria-expanded'),
+                    paramsHidden: !!root?.querySelector('#locus-sec-request-params')?.hidden,
                     reqHeadersHidden: !!root?.querySelector('#locus-sec-request-headers')?.hidden,
                     fieldHidden: !!root?.querySelector('#locus-sec-field-paths')?.hidden,
                     headersHidden: !!root?.querySelector('#locus-sec-response-headers')?.hidden,
@@ -3314,16 +3532,33 @@ def main() -> int:
             )
             check(
                 "detail_sections_collapse",
-                collapsed_now.get("reqHeadersExpanded") == "false"
-                and collapsed_now.get("fieldExpanded") == "false"
-                and collapsed_now.get("headersExpanded") == "false"
+                collapsed_now.get("paramsExpanded") == "false"
+                and collapsed_now.get("reqHeadersExpanded") == "true"
+                and collapsed_now.get("fieldExpanded") == "true"
+                and collapsed_now.get("headersExpanded") == "true"
                 and collapsed_now.get("bodyExpanded") == "false"
-                and collapsed_now.get("reqHeadersHidden")
-                and collapsed_now.get("fieldHidden")
-                and collapsed_now.get("headersHidden")
+                and collapsed_now.get("paramsHidden")
+                and not collapsed_now.get("reqHeadersHidden")
+                and not collapsed_now.get("fieldHidden")
+                and not collapsed_now.get("headersHidden")
                 and collapsed_now.get("bodyHidden")
                 and collapsed_now.get("expandVisible"),
                 json.dumps(collapsed_now, ensure_ascii=False),
+            )
+            saved_collapse = extension_worker(context).evaluate(
+                """() => new Promise((resolve) => {
+                  chrome.storage.local.get('collapsedSections', (data) => resolve(data.collapsedSections || null));
+                })"""
+            )
+            check(
+                "detail_sections_collapse_saved",
+                saved_collapse
+                and saved_collapse.get("request-params") is True
+                and saved_collapse.get("request-headers") is False
+                and saved_collapse.get("field-paths") is False
+                and saved_collapse.get("response-headers") is False
+                and saved_collapse.get("response-body") is True,
+                json.dumps(saved_collapse, ensure_ascii=False),
             )
             page.screenshot(path=str(SHOT / "details-collapsed.png"), full_page=False)
             print("wrote", SHOT / "details-collapsed.png")
@@ -3343,6 +3578,7 @@ def main() -> int:
                 """() => {
                   const root = document.querySelector('locus-root')?.shadowRoot;
                   return {
+                    paramsHidden: !!root?.querySelector('#locus-sec-request-params')?.hidden,
                     reqHeadersHidden: !!root?.querySelector('#locus-sec-request-headers')?.hidden,
                     fieldHidden: !!root?.querySelector('#locus-sec-field-paths')?.hidden,
                     headersHidden: !!root?.querySelector('#locus-sec-response-headers')?.hidden,
@@ -3352,25 +3588,29 @@ def main() -> int:
             )
             check(
                 "detail_sections_collapse_persists",
-                persisted.get("reqHeadersHidden")
-                and persisted.get("fieldHidden")
-                and persisted.get("headersHidden")
+                persisted.get("paramsHidden")
+                and not persisted.get("reqHeadersHidden")
+                and not persisted.get("fieldHidden")
+                and not persisted.get("headersHidden")
                 and persisted.get("bodyHidden"),
                 json.dumps(persisted, ensure_ascii=False),
             )
+            params_toggle.click()
             req_headers_toggle.click()
             field_toggle.click()
             headers_toggle.click()
             body_toggle.click()
             check(
                 "detail_sections_reexpand",
-                req_headers_toggle.get_attribute("aria-expanded") == "true"
-                and field_toggle.get_attribute("aria-expanded") == "true"
-                and headers_toggle.get_attribute("aria-expanded") == "true"
+                params_toggle.get_attribute("aria-expanded") == "true"
+                and req_headers_toggle.get_attribute("aria-expanded") == "false"
+                and field_toggle.get_attribute("aria-expanded") == "false"
+                and headers_toggle.get_attribute("aria-expanded") == "false"
                 and body_toggle.get_attribute("aria-expanded") == "true"
-                and page.locator("locus-root #locus-sec-request-headers").is_visible()
-                and page.locator("locus-root #locus-sec-field-paths").is_visible()
-                and page.locator("locus-root #locus-sec-response-headers").is_visible()
+                and page.locator("locus-root #locus-sec-request-params").is_visible()
+                and not page.locator("locus-root #locus-sec-request-headers").is_visible()
+                and not page.locator("locus-root #locus-sec-field-paths").is_visible()
+                and not page.locator("locus-root #locus-sec-response-headers").is_visible()
                 and page.locator("locus-root #locus-sec-response-body").is_visible(),
                 "",
             )
